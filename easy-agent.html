@@ -192,6 +192,8 @@ document.querySelectorAll(".ea-tab").forEach(t=>t.onclick=()=>{document.querySel
 $("btnSeed").onclick=()=>{if(agents.length&&!confirm("Replace current Easy Agent data with demo data?"))return;seed()};$("btnAddAgent").onclick=()=>openAgent();$("btnSaveAgent").onclick=saveAgent;$("btnDeleteAgent").onclick=deleteAgent;$("btnCloseModal").onclick=closeAgent;$("btnCancelModal").onclick=closeAgent;$("agentModal").addEventListener("click",e=>{if(e.target===$("agentModal"))closeAgent()});$("agentSearch").oninput=renderAgents;$("agentStatusFilter").onchange=renderAgents;$("agentTeamFilter").onchange=renderAgents;$("btnAssign").onclick=addAssignment;$("btnExport").onclick=exportCSV;$("btnBackup").onclick=backup;
 render();
 </script>
+<script src="assets/js/easyfile-sales-ops-integration.js"></script>
+<script src="assets/js/easyfile-agent-integration-bridge.js"></script>
 <script defer src="scripts/sync-nav.js"></script>
 </body>
 </html>
