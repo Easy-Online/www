@@ -5,7 +5,7 @@
 
   **Simple. Fast. Professional business paperwork and operational tools.**
 
-  [Open EasyFile](https://www.easyfile.co.za/) · [Bank Statement Converter](https://www.easyfile.co.za/easy-bank-statement-converter.html) · [Report an Issue](https://github.com/Easy-Online-Office/site/issues)
+  [Open EasyFile](https://www.easyfile.co.za/) · [Bank Statement Converter](https://www.easyfile.co.za/easy-bank-statement-converter.html) · [Report an Issue](https://github.com/Easy-Online/www/issues)
 </div>
 
 ## Overview
