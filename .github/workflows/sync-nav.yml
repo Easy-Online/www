@@ -78,13 +78,23 @@ jobs:
 
       - name: Test converter analysis, all exports, accessibility and load
         run: |
+          openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 1 -subj '/CN=localhost' -keyout /tmp/easyfile-webkit.key -out /tmp/easyfile-webkit.crt >/dev/null 2>&1
+          chmod 600 /tmp/easyfile-webkit.key
           python3 -m http.server 8765 --bind 127.0.0.1 > /tmp/easyfile-converter-http.log 2>&1 &
-          pid=$!
-          trap 'kill "$pid"' EXIT
-          for attempt in 1 2 3 4 5; do
-            if curl --fail --silent http://127.0.0.1:8765/easy-converter.html >/dev/null; then break; fi
+          http_pid=$!
+          python3 tests/ux/serve-https.py /tmp/easyfile-webkit.crt /tmp/easyfile-webkit.key > /tmp/easyfile-converter-https.log 2>&1 &
+          https_pid=$!
+          trap 'kill "$http_pid" "$https_pid" 2>/dev/null || true' EXIT
+          ready=0
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            if curl --fail --silent http://127.0.0.1:8765/easy-converter.html >/dev/null &&
+               curl --fail --insecure --silent https://127.0.0.1:8766/easy-converter.html >/dev/null; then ready=1; break; fi
             sleep 1
           done
+          if [ "$ready" != 1 ]; then
+            cat /tmp/easyfile-converter-http.log /tmp/easyfile-converter-https.log
+            exit 1
+          fi
           npm --prefix tests/ux test -- --workers=2
 
       - name: Retain converter test evidence
