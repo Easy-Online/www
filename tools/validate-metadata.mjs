@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// Enforces the metadata contract used by the static Pages deployment.
 import fs from "node:fs";
 import path from "node:path";
 const ROOT=process.cwd();
