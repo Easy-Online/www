@@ -15,6 +15,21 @@ export default defineConfig({
   },
   projects: [
     { name: 'desktop-chromium', use: { ...devices['Desktop Chrome'] } },
-    { name: 'mobile-chromium', use: { ...devices['Pixel 7'] } }
+    { name: 'mobile-chromium', use: { ...devices['Pixel 7'] } },
+    // Simulate Mobile Safari's WebKit engine and iPhone touch/viewport behaviour.
+    // Keep this lane focused on the original DOCX outage and mobile navigation.
+    // Physical iOS Safari still requires separate device acceptance testing.
+    {
+      name: 'iphone-webkit-docx',
+      testMatch: ['**/enterprise-docx-offline.spec.mjs', '**/navigation-mobile.spec.mjs'],
+      use: {
+        ...devices['iPhone 13'],
+        // The production origin retains strict certificate checks.
+        // Local CI uses a one-day, self-signed loopback certificate because
+        // CSP upgrade-insecure-requests requires HTTPS for every subresource.
+        baseURL: process.env.EASYFILE_TEST_BASE_URL || 'https://127.0.0.1:8766',
+        ignoreHTTPSErrors: !process.env.EASYFILE_TEST_BASE_URL
+      }
+    }
   ]
 });
