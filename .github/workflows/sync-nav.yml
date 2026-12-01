@@ -74,7 +74,7 @@ jobs:
       - name: Install converter browser tests
         run: |
           npm ci --prefix tests/ux --no-audit --no-fund
-          cd tests/ux && npx playwright install --with-deps chromium
+          cd tests/ux && npx playwright install --with-deps chromium webkit
 
       - name: Test converter analysis, all exports, accessibility and load
         run: |
