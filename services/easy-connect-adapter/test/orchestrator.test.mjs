@@ -133,7 +133,13 @@ test("Dataverse write plan requires explicit alternate-key configuration and ena
   const link = {
     sourceKey:"shopify:example.myshopify.com:customer:gid://shopify/Customer/42"
   };
-  const disabled = buildDataverseCustomerPlan(event, link, config());
+  const missingEntitySet = buildDataverseCustomerPlan(event, link, config());
+  assert.equal(missingEntitySet.enabled, false);
+  assert.match(missingEntitySet.blockedReason, /entity set/i);
+
+  const disabled = buildDataverseCustomerPlan(event, link, config({
+    worker:{ d365CustomerEntitySet:"contacts" }
+  }));
   assert.equal(disabled.enabled, false);
   assert.match(disabled.blockedReason, /alternate key/i);
 
