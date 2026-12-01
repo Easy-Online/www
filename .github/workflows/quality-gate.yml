@@ -34,6 +34,12 @@ jobs:
       - name: Enforce canonical navigation
         run: node tools/inject-nav.js
 
+      - name: Verify canonical navigation contract
+        run: node scripts/verify-nav.js
+
+      - name: Validate local asset references
+        run: node scripts/validate-local-assets.mjs
+
       - name: Validate document structure and inline scripts
         run: node tools/validate-html.js
 
@@ -45,7 +51,7 @@ jobs:
 
       - name: Validate JavaScript syntax
         run: |
-          find tools scripts assets/js referral-api/src referral-api/test -type f \
+          find tools scripts assets services/easy-connect-adapter referral-api/src referral-api/test -type f \
             \( -name '*.js' -o -name '*.mjs' -o -name '*.cjs' \) -print0 \
             | xargs -0 -r -n1 node --check
 
@@ -97,6 +103,7 @@ jobs:
             ./partials
             ./*.png
             ./*.svg
+            ./*.ico
             ./sitemap.xml
             ./robots.txt
           if-no-files-found: error

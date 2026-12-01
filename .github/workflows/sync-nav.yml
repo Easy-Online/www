@@ -38,6 +38,12 @@ jobs:
       - name: Generate canonical navigation in build workspace
         run: node tools/inject-nav.js
 
+      - name: Verify canonical navigation contract
+        run: node scripts/verify-nav.js
+
+      - name: Validate local asset references
+        run: node scripts/validate-local-assets.mjs
+
       - name: Validate document structure and inline scripts
         run: node tools/validate-html.js
 
@@ -46,6 +52,12 @@ jobs:
 
       - name: Validate HTML conventions
         run: htmlhint --config .htmlhintrc ./*.html
+
+      - name: Validate JavaScript syntax before deployment
+        run: |
+          find tools scripts assets services/easy-connect-adapter referral-api/src referral-api/test -type f \
+            \( -name '*.js' -o -name '*.mjs' -o -name '*.cjs' \) -print0 \
+            | xargs -0 -r -n1 node --check
 
       - name: Verify global module menu coverage
         run: node scripts/verify-module-registry.js
@@ -87,7 +99,7 @@ jobs:
 
       - name: Stage static site without development dependencies
         if: github.event_name != 'pull_request'
-        run: rsync -a --exclude='.git/' --exclude='.github/' --exclude='node_modules/' --exclude='tests/' --exclude='referral-api/' --exclude='_site/' ./ _site/
+        run: rsync -a --exclude='.git/' --exclude='.github/' --exclude='node_modules/' --exclude='tests/' --exclude='referral-api/' --exclude='services/' --exclude='_site/' ./ _site/
 
       - name: Upload the exact validated site
         if: github.event_name != 'pull_request'

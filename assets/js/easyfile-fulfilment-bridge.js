@@ -68,23 +68,28 @@
 
   function prefillLogistics(){
     const p=parse(HANDOFF_KEY,null);
-    if(!p||p.type!=="sales-order-to-logistics"||p.consumed)return;
-    if(typeof window.openBooking!=="function")return;
+    if(!p||p.type!=="sales-order-to-logistics")return;
+    const bookingNo=p.bookingNo||logisticsNo();
+    const existing=parse(LOGISTICS_KEY,[]).find(x=>x.bookingNo===bookingNo);
+    if(existing){
+      if(!p.consumed){p.consumed=true;p.consumedAt=new Date().toISOString();save(HANDOFF_KEY,p);}
+      return;
+    }
+    if(p.consumed||typeof window.openBooking!=="function")return;
     window.openBooking();
     const f=p.fields||{};
     const set=(id,v)=>{if(el(id)&&v!==undefined&&v!==null)el(id).value=v};
-    set("bookingNo",logisticsNo());set("bookingDate",today());
+    set("bookingNo",bookingNo);set("bookingDate",today());
     set("service",f.deliveryMethod==="Courier"?"Courier":"Road Freight");
     set("customer",f.customerCompany);set("contact",f.customerContact);set("contactInfo",[f.customerPhone,f.customerEmail].filter(Boolean).join(" / "));
     set("linkedDoc",f.orderNumber);set("trackingNo",f.trackingNumber);set("customerRef",f.customerReference);
     set("status","Booked");set("deliveryAddress",f.deliveryAddress);set("deliveryDate",f.deliveryDate);
     set("goods",p.items.map(x=>(x.sku?x.sku+" ":"")+x.desc+" x"+x.qty).join("; ")||"Sales order fulfilment");
     set("packages",Math.max(1,p.items.reduce((a,x)=>a+Number(x.qty||0),0)));set("customerCharge",Number(f.shipping||0));set("paymentStatus","Unbilled");
-    const bookingNo=val("bookingNo");
     const allocations=parse(ALLOC_KEY,{});
     allocations[bookingNo]={sourceOrder:f.orderNumber,customer:f.customerCompany,items:p.items,source:p,createdAt:new Date().toISOString()};
     save(ALLOC_KEY,allocations);
-    p.consumed=true;p.consumedAt=new Date().toISOString();p.bookingNo=bookingNo;save(HANDOFF_KEY,p);
+    p.bookingNo=bookingNo;p.lastPresentedAt=new Date().toISOString();save(HANDOFF_KEY,p);
     notify("Sales order loaded into a new logistics booking. Review collection and transport details, then save.");
   }
 
@@ -100,22 +105,28 @@
     const state=dispatched();
     if(state[booking.bookingNo]){notify("Inventory was already dispatched for "+booking.bookingNo+".");return}
     const inv=parse(INVENTORY_KEY,[]);
-    const lines=allocation.items.filter(x=>x.sku&&Number(x.qty)>0);
+    if(!Array.isArray(inv)){notify("Inventory data is invalid; dispatch was not applied.",true);return}
+    const quantities=new Map();
+    allocation.items.forEach(line=>{
+      const sku=String(line.sku||"").trim().toUpperCase(),qty=Number(line.qty||0);
+      if(sku&&Number.isFinite(qty)&&qty>0)quantities.set(sku,(quantities.get(sku)||0)+qty);
+    });
+    if(!quantities.size){notify("No SKU-based inventory lines to dispatch.",true);return}
     const shortages=[];
-    lines.forEach(line=>{
-      const item=inv.find(x=>String(x.sku||"").trim().toUpperCase()===String(line.sku).trim().toUpperCase());
-      if(!item)shortages.push(line.sku+" (not found)");
-      else if(Number(item.stock||0)<Number(line.qty||0))shortages.push(line.sku+" (need "+line.qty+", have "+Number(item.stock||0)+")");
+    quantities.forEach((qty,sku)=>{
+      const item=inv.find(x=>String(x.sku||"").trim().toUpperCase()===sku);
+      if(!item)shortages.push(sku+" (not found)");
+      else if(Number(item.stock||0)<qty)shortages.push(sku+" (need "+qty+", have "+Number(item.stock||0)+")");
     });
     if(shortages.length){notify("Dispatch blocked: "+shortages.join(", "),true);return}
-    if(!lines.length){notify("No SKU-based inventory lines to dispatch.",true);return}
+    const lines=Array.from(quantities,([sku,qty])=>({sku,qty}));
     lines.forEach(line=>{
-      const item=inv.find(x=>String(x.sku||"").trim().toUpperCase()===String(line.sku).trim().toUpperCase());
-      item.stock=Number(item.stock||0)-Number(line.qty||0);
+      const item=inv.find(x=>String(x.sku||"").trim().toUpperCase()===line.sku);
+      item.stock=Number(item.stock||0)-line.qty;
     });
     save(INVENTORY_KEY,inv);
     let moves=parse(MOVES_KEY,[]);
-    lines.forEach(line=>moves.unshift({ts:new Date().toISOString(),sku:String(line.sku).trim().toUpperCase(),type:"OUT",qty:Number(line.qty||0),note:"Logistics dispatch "+booking.bookingNo+" / "+(allocation.sourceOrder||"")}));
+    lines.forEach(line=>moves.unshift({ts:new Date().toISOString(),sku:line.sku,type:"OUT",qty:line.qty,note:"Logistics dispatch "+booking.bookingNo+" / "+(allocation.sourceOrder||"")}));
     save(MOVES_KEY,moves.slice(0,100));
     state[booking.bookingNo]={at:new Date().toISOString(),sourceOrder:allocation.sourceOrder,items:lines};save(DISPATCH_KEY,state);
     notify("Inventory dispatched for "+booking.bookingNo+".");
@@ -164,6 +175,17 @@
 
   function installLogistics(){
     setTimeout(prefillLogistics,0);
+    const form=el("bookingForm");
+    form?.addEventListener("submit",()=>{
+      const pending=parse(HANDOFF_KEY,null);
+      if(!pending||pending.type!=="sales-order-to-logistics"||!pending.bookingNo)return;
+      setTimeout(()=>{
+        const current=parse(HANDOFF_KEY,null);
+        if(!current||current.consumed)return;
+        const saved=parse(LOGISTICS_KEY,[]).some(x=>x.bookingNo===current.bookingNo);
+        if(saved){current.consumed=true;current.consumedAt=new Date().toISOString();save(HANDOFF_KEY,current);}
+      },0);
+    });
     document.addEventListener("click",e=>{
       const v=e.target.closest?.("[data-view]");if(v)setTimeout(()=>enhanceDetail(v.getAttribute("data-view")),0);
     });
@@ -174,7 +196,8 @@
     if(!p||p.type!=="logistics-to-invoice")return;
     setTimeout(()=>{
       const b=el("btnLoadDraft");
-      if(b){b.click();notify("Invoice draft created from delivered logistics booking "+(p.bookingNo||"")+".");}
+      if(!b)return;
+      b.click();notify("Invoice draft created from delivered logistics booking "+(p.bookingNo||"")+ ".");
       p.consumed=true;p.consumedAt=new Date().toISOString();save(HANDOFF_KEY,p);
     },50);
   }
