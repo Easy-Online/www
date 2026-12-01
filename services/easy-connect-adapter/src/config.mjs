@@ -5,6 +5,7 @@ export function loadConfig(env = process.env) {
     basePath,
     allowedOrigins: csv(env.EASY_CONNECT_ALLOWED_ORIGINS),
     storeFile: env.EASY_CONNECT_STORE_FILE || "",
+    apiKey: env.EASY_CONNECT_API_KEY || "",
     shopify: {
       apiVersion: env.SHOPIFY_API_VERSION || "2026-10",
       shopDomain: normalizeShopDomain(env.SHOPIFY_SHOP_DOMAIN || ""),
