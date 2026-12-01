@@ -17,11 +17,11 @@ locals {
   }, var.tags)
 
   key_vault_secret_uris = {
-    easy_connect_api_key   = "https://${azurerm_key_vault.main.name}.vault.azure.net/secrets/easy-connect-api-key"
-    shopify_access_token   = "https://${azurerm_key_vault.main.name}.vault.azure.net/secrets/shopify-access-token"
-    shopify_webhook_secret = "https://${azurerm_key_vault.main.name}.vault.azure.net/secrets/shopify-webhook-secret"
-    microsoft_tenant_id    = "https://${azurerm_key_vault.main.name}.vault.azure.net/secrets/microsoft-tenant-id"
-    microsoft_client_id    = "https://${azurerm_key_vault.main.name}.vault.azure.net/secrets/microsoft-client-id"
+    easy_connect_api_key    = "https://${azurerm_key_vault.main.name}.vault.azure.net/secrets/easy-connect-api-key"
+    shopify_access_token    = "https://${azurerm_key_vault.main.name}.vault.azure.net/secrets/shopify-access-token"
+    shopify_webhook_secret  = "https://${azurerm_key_vault.main.name}.vault.azure.net/secrets/shopify-webhook-secret"
+    microsoft_tenant_id     = "https://${azurerm_key_vault.main.name}.vault.azure.net/secrets/microsoft-tenant-id"
+    microsoft_client_id     = "https://${azurerm_key_vault.main.name}.vault.azure.net/secrets/microsoft-client-id"
     microsoft_client_secret = "https://${azurerm_key_vault.main.name}.vault.azure.net/secrets/microsoft-client-secret"
   }
 }
