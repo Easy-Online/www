@@ -423,7 +423,7 @@
       ensureScript("assets/js/easyfile-capture-workflow.js", "easyfileCaptureWorkflow");
     }
 
-    if (MODULE_FILES.has(current)) {
+    if (["easy-sales-order.html", "easy-logistics.html", "easy-invoice.html"].includes(current)) {\n      ensureScript("assets/js/easyfile-fulfilment-bridge.js", "easyfileFulfilmentBridge");\n    }\n\n    if (MODULE_FILES.has(current)) {
       ensureScript("assets/js/easyfile-module-actions.js", "easyfileModuleActions");
       if (current !== "easy-edit.html") ensureScript("assets/js/easyfile-edit-handoff.js", "easyfileEditHandoff");
     }
