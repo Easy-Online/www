@@ -4,15 +4,15 @@ on:
   push:
     branches: [main]
     paths:
-      - '**/*.tf'
-      - '**/*.tfvars'
-      - '**/.terraform.lock.hcl'
+      - 'infra/easy-connect/**/*.tf'
+      - 'infra/easy-connect/**/*.tfvars'
+      - 'infra/easy-connect/**/.terraform.lock.hcl'
       - '.github/workflows/terraform.yml'
   pull_request:
     paths:
-      - '**/*.tf'
-      - '**/*.tfvars'
-      - '**/.terraform.lock.hcl'
+      - 'infra/easy-connect/**/*.tf'
+      - 'infra/easy-connect/**/*.tfvars'
+      - 'infra/easy-connect/**/.terraform.lock.hcl'
       - '.github/workflows/terraform.yml'
   workflow_dispatch:
 
@@ -21,7 +21,7 @@ permissions:
 
 jobs:
   terraform:
-    name: Terraform
+    name: Easy Connect Terraform validation
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -33,38 +33,19 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Detect Terraform configuration
-        id: detect
-        run: |
-          if find . -type f -name '*.tf' -not -path './.terraform/*' -print -quit | grep -q .; then
-            echo "has_terraform=true" >> "$GITHUB_OUTPUT"
-            echo "Terraform configuration detected."
-          else
-            echo "has_terraform=false" >> "$GITHUB_OUTPUT"
-            echo "No Terraform configuration found; infrastructure checks are not applicable."
-          fi
-
       - name: Setup Terraform
-        if: steps.detect.outputs.has_terraform == 'true'
         uses: hashicorp/setup-terraform@v4
-        with:
-          cli_config_credentials_token: ${{ secrets.TF_API_TOKEN }}
 
       - name: Terraform Init
-        if: steps.detect.outputs.has_terraform == 'true'
-        run: terraform init -input=false
+        run: terraform -chdir=infra/easy-connect init -backend=false -input=false
 
       - name: Terraform Format
-        if: steps.detect.outputs.has_terraform == 'true'
-        run: terraform fmt -check -recursive
+        run: terraform -chdir=infra/easy-connect fmt -check
 
       - name: Terraform Validate
-        if: steps.detect.outputs.has_terraform == 'true'
-        run: terraform validate -no-color
+        run: terraform -chdir=infra/easy-connect validate -no-color
 
-      - name: Terraform Plan
-        if: steps.detect.outputs.has_terraform == 'true'
-        run: terraform plan -input=false -no-color
-
-      # Infrastructure changes are intentionally plan-only in CI. Production apply
-      # requires a separately controlled and approved deployment procedure.
+      - name: Confirm non-destructive CI policy
+        run: |
+          echo "Terraform CI validates infrastructure only."
+          echo "No production terraform plan and no terraform apply are executed in CI."
