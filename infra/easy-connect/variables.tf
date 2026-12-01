@@ -91,3 +91,49 @@ variable "tags" {
   type        = map(string)
   default     = {}
 }
+
+variable "worker_concurrency" {
+  description = "Maximum concurrent Service Bus messages processed by the Easy Connect worker."
+  type        = number
+  default     = 4
+
+  validation {
+    condition     = var.worker_concurrency >= 1 && var.worker_concurrency <= 32
+    error_message = "worker_concurrency must be between 1 and 32."
+  }
+}
+
+variable "worker_max_deliveries" {
+  description = "Application-level delivery threshold before the worker explicitly dead-letters a message."
+  type        = number
+  default     = 5
+
+  validation {
+    condition     = var.worker_max_deliveries >= 1 && var.worker_max_deliveries <= 10
+    error_message = "worker_max_deliveries must be between 1 and 10."
+  }
+}
+
+variable "enable_d365_writes" {
+  description = "Allow the worker to mutate Dataverse. Keep false until alternate keys and mappings are approved."
+  type        = bool
+  default     = false
+}
+
+variable "enable_bc_writes" {
+  description = "Allow the worker to create Business Central records. Keep false until customer/item mappings are approved."
+  type        = bool
+  default     = false
+}
+
+variable "d365_customer_entity_set" {
+  description = "Dataverse entity set used for customer/contact upserts."
+  type        = string
+  default     = ""
+}
+
+variable "d365_external_key_column" {
+  description = "Dataverse alternate-key column containing the Easy Connect source key."
+  type        = string
+  default     = ""
+}
