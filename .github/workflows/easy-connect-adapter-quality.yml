@@ -1,0 +1,31 @@
+name: Easy Connect adapter quality
+
+on:
+  pull_request:
+    paths:
+      - "services/easy-connect-adapter/**"
+      - ".github/workflows/easy-connect-adapter-quality.yml"
+  push:
+    branches: [main]
+    paths:
+      - "services/easy-connect-adapter/**"
+      - ".github/workflows/easy-connect-adapter-quality.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Prepare lockfile
+        working-directory: services/easy-connect-adapter
+        run: npm install --package-lock-only --ignore-scripts
+      - name: Test
+        working-directory: services/easy-connect-adapter
+        run: npm run test:ci
