@@ -2,7 +2,7 @@
 .easyfile-nav {
   position: sticky;
   top: 0;
-  z-index: 1200;
+  z-index: 40;
   padding: 0;
   background: rgba(6, 26, 77, .96);
   color: #fff;
