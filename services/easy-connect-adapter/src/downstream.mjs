@@ -90,9 +90,11 @@ export async function executeDataverseCustomerPlan(plan, config, fetchImpl = fet
   const environment = config.microsoft.d365EnvironmentUrl;
   if (!environment) throw permanent("D365_ENVIRONMENT_URL is not configured");
   const token = await microsoftToken(config, environment + "/.default", fetchImpl);
+  const targetSelector = plan.targetMode === "record-id"
+    ? plan.recordId
+    : encodeURIComponent(plan.keyColumn) + "='" + escapeODataString(plan.key) + "'";
   const url = environment + "/api/data/v9.2/" +
-    encodeURIComponent(plan.entitySet) + "(" +
-    encodeURIComponent(plan.keyColumn) + "='" + escapeODataString(plan.key) + "')";
+    encodeURIComponent(plan.entitySet) + "(" + targetSelector + ")";
 
   const response = await fetchImpl(url, {
     method: "PATCH",
@@ -109,7 +111,7 @@ export async function executeDataverseCustomerPlan(plan, config, fetchImpl = fet
   return {
     executed: true,
     provider: "d365",
-    id: primaryGuid(body) || response.headers.get("odata-entityid") || ""
+    id: primaryGuid(body) || plan.recordId || dataverseGuidFromValue(response.headers.get("odata-entityid")) || ""
   };
 }
 
@@ -154,6 +156,11 @@ function permanent(message) {
 
 function escapeODataString(value) {
   return encodeURIComponent(String(value || "").replaceAll("'", "''"));
+}
+
+function dataverseGuidFromValue(value) {
+  const match = String(value || "").match(/[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/i);
+  return match ? match[0].toLowerCase() : "";
 }
 
 function primaryGuid(body) {
