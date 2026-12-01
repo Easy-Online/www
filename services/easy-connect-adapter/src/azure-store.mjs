@@ -93,10 +93,10 @@ export class AzureEventStore {
     return { duplicate: false, retried: false, state: await this.status() };
   }
 
-  async dispatch(eventDocument, key) {
+  async dispatch(eventDocument, key, options = {}) {
     await this.sender.sendMessages({
       body: eventDocument,
-      messageId: key || eventDocument.id,
+      messageId: options.messageId || key || eventDocument.id,
       contentType: "application/json",
       correlationId: eventDocument.eventId || eventDocument.webhookId || key || eventDocument.id,
       applicationProperties: {
@@ -205,7 +205,8 @@ export class AzureEventStore {
       throw conflict("Only failed, retrying or dead-lettered events can be retried");
     }
     const key = String(event.webhookId || event.eventId || event.sourceId || event.id);
-    await this.dispatch(event, key);
+    const retryMessageId = ("retry:" + key + ":" + Date.now()).slice(0, 128);
+    await this.dispatch(event, key, { messageId: retryMessageId });
     const updated = {
       ...event,
       status: "pending",
