@@ -1,0 +1,94 @@
+import { corsHeaders, verifyShopifyHmac } from "./security.mjs";
+import { shopifyHealth, d365Health, businessCentralHealth } from "./providers.mjs";
+import { normaliseShopifyEvent } from "./normalise.mjs";
+
+export function createApp({ config, store, fetchImpl = fetch }) {
+  return async function handle(request) {
+    const url = new URL(request.url);
+    const path = stripBase(url.pathname, config.basePath);
+    const cors = corsHeaders(request.headers.get("origin"), config.allowedOrigins);
+
+    if (request.method === "OPTIONS") {
+      return response(204, null, cors);
+    }
+    if (path === null) return response(404, { error: "not_found" }, cors);
+
+    try {
+      if (request.method === "GET" && path === "/health") {
+        return await handleHealth(url.searchParams.get("provider"), config, fetchImpl, cors);
+      }
+      if (request.method === "GET" && path === "/sync/status") {
+        return response(200, await store.status(), cors);
+      }
+      if (request.method === "POST" && path === "/sync") {
+        const body = await request.json().catch(() => ({}));
+        const status = await store.status();
+        return response(202, {
+          accepted: true,
+          rules: Array.isArray(body.rules) ? body.rules : [],
+          records: status.records,
+          message: "Sync request accepted. Webhook-driven Shopify events are available through /sync/status."
+        }, cors);
+      }
+      if (request.method === "POST" && path.startsWith("/webhooks/shopify/")) {
+        return await handleShopifyWebhook(request, path, config, store, cors);
+      }
+      return response(404, { error: "not_found" }, cors);
+    } catch (error) {
+      return response(500, { error: "adapter_error", message: error.message }, cors);
+    }
+  };
+}
+
+async function handleHealth(provider, config, fetchImpl, cors) {
+  let result;
+  if (provider === "shopify") result = await shopifyHealth(config, fetchImpl);
+  else if (provider === "d365") result = await d365Health(config, fetchImpl);
+  else if (provider === "business-central") result = await businessCentralHealth(config, fetchImpl);
+  else return response(400, { error: "unsupported_provider" }, cors);
+  return response(200, result, cors);
+}
+
+async function handleShopifyWebhook(request, path, config, store, cors) {
+  const raw = Buffer.from(await request.arrayBuffer());
+  const hmac = request.headers.get("x-shopify-hmac-sha256");
+  if (!verifyShopifyHmac(raw, hmac, config.shopify.webhookSecret)) {
+    return response(401, { error: "invalid_webhook_signature" }, cors);
+  }
+
+  const topicHeader = request.headers.get("x-shopify-topic") || "";
+  const topicPath = decodeURIComponent(path.slice("/webhooks/shopify/".length)).replaceAll("-", "/");
+  const topic = topicHeader || topicPath;
+  const shopDomain = request.headers.get("x-shopify-shop-domain") || "";
+  const webhookId = request.headers.get("x-shopify-webhook-id") || "";
+  const eventId = request.headers.get("x-shopify-event-id") || "";
+  const apiVersion = request.headers.get("x-shopify-api-version") || "";
+  const triggeredAt = request.headers.get("x-shopify-triggered-at") || "";
+  const dedupeId = webhookId || eventId || "";
+
+  let payload;
+  try { payload = JSON.parse(raw.toString("utf8")); }
+  catch { return response(400, { error: "invalid_json" }, cors); }
+
+  const event = normaliseShopifyEvent({ topic, shopDomain, webhookId, eventId, payload, apiVersion, triggeredAt });
+  const result = await store.addEvent(event, dedupeId);
+  return response(result.duplicate ? 200 : 202, {
+    accepted: true,
+    duplicate: result.duplicate,
+    id: event.id,
+    topic
+  }, cors);
+}
+
+function stripBase(pathname, basePath) {
+  if (!basePath) return pathname || "/";
+  if (pathname === basePath) return "/";
+  if (!pathname.startsWith(basePath + "/")) return null;
+  return pathname.slice(basePath.length);
+}
+
+function response(status, body, extraHeaders = {}) {
+  const headers = { ...extraHeaders };
+  if (body !== null) headers["content-type"] = "application/json; charset=utf-8";
+  return new Response(body === null ? null : JSON.stringify(body), { status, headers });
+}
