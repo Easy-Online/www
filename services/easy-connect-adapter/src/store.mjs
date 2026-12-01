@@ -135,10 +135,7 @@ export class EventStore {
 }
 
 function buildSnapshot(events, mappings, projections) {
-  const unresolved = mappings.filter(link => {
-    const targets = link.targets || {};
-    return !targets.easyFile || !targets.dynamics365 || !targets.businessCentral;
-  });
+  const unresolved = mappings.filter(link => !isMappingResolved(link));
   return {
     backend: "local",
     generatedAt: new Date().toISOString(),
