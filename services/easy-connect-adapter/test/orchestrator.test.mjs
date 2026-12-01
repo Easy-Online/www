@@ -237,7 +237,7 @@ test("worker preserves an operator-approved Dataverse mapping after a successful
   const requested = [];
   const fakeFetch = async (url, options = {}) => {
     requested.push({ url:String(url), method:options.method || "GET" });
-    if (String(url).includes("login.microsoftonline.com")) {
+    if (new URL(String(url)).hostname === "login.microsoftonline.com") {
       return new Response(JSON.stringify({ access_token:"token" }), {
         status:200,
         headers:{ "content-type":"application/json" }
