@@ -11,7 +11,10 @@ const KEYS=Object.freeze({
   approvalPolicies:"easyfile.commissions.approvalPolicies.v1",
   periods:"easyfile.commissions.periods.v1",
   evidence:"easyfile.commissions.evidence.v1",
-  taxProfiles:"easyfile.commissions.taxProfiles.v1"
+  taxProfiles:"easyfile.commissions.taxProfiles.v1",
+  reconciliations:"easyfile.commissions.reconciliations.v1",
+  accountingMappings:"easyfile.commissions.accountingMappings.v1",
+  financeHandoffs:"easyfile.commissions.financeHandoffs.v1"
 });
 function load(key,fallback=[]){try{const v=JSON.parse(localStorage.getItem(key));return v??fallback}catch{return fallback}}
 function save(key,value){localStorage.setItem(key,JSON.stringify(value));return value}
@@ -30,7 +33,59 @@ function approvalPolicies(){return load(KEYS.approvalPolicies,[])}
 function periods(){return load(KEYS.periods,[])}
 function evidence(){return load(KEYS.evidence,[])}
 function taxProfiles(){return load(KEYS.taxProfiles,[])}
+function reconciliations(){return load(KEYS.reconciliations,[])}
+function accountingMappings(){return load(KEYS.accountingMappings,[])}
+function financeHandoffs(){return load(KEYS.financeHandoffs,[])}
 
+
+function defaultAccountingMapping(){
+  return {id:"MAP-DEFAULT",name:"Standard commission posting",commissionExpenseGL:"6100",commissionPayableGL:"2200",vatInputGL:"1410",withholdingPayableGL:"2250",costCentre:"SALES",payrollEarningCode:"COMMISSION",expenseCategory:"Sales Commission",active:true,createdAt:now(),updatedAt:now()};
+}
+function ensureDefaultAccountingMapping(){const rows=accountingMappings();if(rows.length)return rows;save(KEYS.accountingMappings,[defaultAccountingMapping()]);audit("accountingMapping.seeded",{mappingId:"MAP-DEFAULT"});return accountingMappings()}
+function activeAccountingMapping(){const rows=ensureDefaultAccountingMapping();return rows.find(x=>x.active)||rows[0]||defaultAccountingMapping()}
+function saveAccountingMapping(mapping={}){
+  const rows=accountingMappings(),id=text(mapping.id)||uid("MAP"),i=rows.findIndex(x=>x.id===id);
+  const rec={id,name:text(mapping.name)||"Commission Posting",commissionExpenseGL:text(mapping.commissionExpenseGL),commissionPayableGL:text(mapping.commissionPayableGL),vatInputGL:text(mapping.vatInputGL),withholdingPayableGL:text(mapping.withholdingPayableGL),costCentre:text(mapping.costCentre),payrollEarningCode:text(mapping.payrollEarningCode)||"COMMISSION",expenseCategory:text(mapping.expenseCategory)||"Sales Commission",active:mapping.active!==false,createdAt:i>=0?rows[i].createdAt:now(),updatedAt:now()};
+  if(i>=0)rows[i]=rec;else rows.push(rec);save(KEYS.accountingMappings,rows);audit("accountingMapping.saved",{mappingId:id});return rec;
+}
+function journalRows({periodId=null,statuses=["Approved","Paid","Partially Paid"]}={}){
+  const map=activeAccountingMapping(),rows=ledger().filter(r=>(!periodId||r.periodId===periodId)&&statuses.includes(r.status)),out=[];
+  for(const r of rows){
+    const t=taxBreakdown(r),ref=r.id,desc="Sales commission - "+(r.agentName||r.agentId);
+    if(num(r.net))out.push({date:(r.approvedAt||r.qualifiedAt||r.createdAt||now()).slice(0,10),reference:ref,description:desc,glCode:map.commissionExpenseGL,costCentre:map.costCentre,debit:num(r.net),credit:0,currency:r.currency||"ZAR",agentId:r.agentId});
+    if(num(t.vat))out.push({date:(r.approvedAt||r.qualifiedAt||r.createdAt||now()).slice(0,10),reference:ref,description:"VAT on "+desc,glCode:map.vatInputGL,costCentre:map.costCentre,debit:num(t.vat),credit:0,currency:r.currency||"ZAR",agentId:r.agentId});
+    if(num(t.withholding))out.push({date:(r.approvedAt||r.qualifiedAt||r.createdAt||now()).slice(0,10),reference:ref,description:"Withholding - "+desc,glCode:map.withholdingPayableGL,costCentre:map.costCentre,debit:0,credit:num(t.withholding),currency:r.currency||"ZAR",agentId:r.agentId});
+    if(num(t.payable))out.push({date:(r.approvedAt||r.qualifiedAt||r.createdAt||now()).slice(0,10),reference:ref,description:"Commission payable - "+(r.agentName||r.agentId),glCode:map.commissionPayableGL,costCentre:map.costCentre,debit:0,credit:num(t.payable),currency:r.currency||"ZAR",agentId:r.agentId});
+  }
+  return out;
+}
+function createFinanceHandoff({destination,commissionIds=[],agentId="",periodId="",reference=""}={}){
+  const map=activeAccountingMapping(),rows=ledger().filter(r=>commissionIds.includes(r.id)||(!commissionIds.length&&agentId&&r.agentId===agentId&&["Approved","Partially Paid","Paid"].includes(r.status)));
+  if(!rows.length)return null;
+  const total=rows.reduce((s,r)=>s+taxBreakdown(r).payable,0);
+  const item={id:uid("FHO"),destination:text(destination),commissionIds:rows.map(r=>r.id),agentId:text(agentId)||text(rows[0]?.agentId),periodId:text(periodId)||text(rows[0]?.periodId),reference:text(reference)||"COMM-"+Date.now(),amount:total,currency:"ZAR",mapping:map,createdAt:now(),consumedAt:null};
+  const all=financeHandoffs();all.unshift(item);save(KEYS.financeHandoffs,all.slice(0,500));audit("financeHandoff.created",{handoffId:item.id,destination:item.destination,amount:item.amount});return item;
+}
+function financeHandoffUrl(handoff){
+  const paths={payroll:"easy-payroll.html",expenses:"easy-expenses.html"};
+  const path=paths[handoff.destination]||"index.html";
+  return path+"?commissionHandoff="+encodeURIComponent(handoff.id);
+}
+function consumeFinanceHandoff(id){
+  const rows=financeHandoffs(),row=rows.find(x=>x.id===id);if(!row)return null;
+  if(!row.consumedAt){row.consumedAt=now();save(KEYS.financeHandoffs,rows);audit("financeHandoff.consumed",{handoffId:id,destination:row.destination})}
+  return row;
+}
+function paymentFileRows(payoutIds=[]){
+  const selected=payouts().filter(p=>!p.reversed&&(!payoutIds.length||payoutIds.includes(p.id))),rows=ledger(),out=[];
+  for(const p of selected){
+    for(const item of (p.items||[])){
+      const row=rows.find(x=>x.id===item.commissionId),tax=row?taxBreakdown(row):null;
+      out.push({payoutId:p.id,paymentReference:p.paymentReference||p.reference,agentId:item.agentId,agentName:row?.agentName||item.agentId,amount:num(item.amount),currency:p.currency||"ZAR",bankReference:p.paymentReference||p.reference,periodId:row?.periodId||"",vat:tax?.vat||0,withholding:tax?.withholding||0});
+    }
+  }
+  return out;
+}
 function defaultApprovalPolicy(){
   return {id:"APPROVAL-DEFAULT",name:"Standard two-stage approval",active:true,managerLimit:25000,financeRequiredAbove:0,requireSeparateApprovers:true,createdAt:now(),updatedAt:now()};
 }
@@ -169,13 +224,75 @@ function setSplits(id,splits=[]){
   const rows=ledger(),row=rows.find(x=>x.id===id);if(!row)return null;
   row.splits=splitGross(num(row.gross),splits);row.updatedAt=now();save(KEYS.ledger,rows);audit("commission.split",{commissionId:id,splits:row.splits});return row;
 }
-function createPayout(ids,reference=""){
-  const rows=ledger(),selected=rows.filter(x=>ids.includes(x.id)&&x.status==="Approved");
+function createPayout(ids,reference="",options={}){
+  const rows=ledger(),selected=rows.filter(x=>ids.includes(x.id)&&x.status==="Approved"&&!(x.periodId&&isPeriodLocked(x.periodId)));
   if(!selected.length)return null;
-  const payout={id:uid("PAY"),reference:text(reference)||"PAYOUT-"+new Date().toISOString().slice(0,10),createdAt:now(),currency:"ZAR",commissionIds:selected.map(x=>x.id),amount:selected.reduce((s,x)=>s+taxBreakdown(x).payable,0),status:"Paid",taxIncluded:true};
-  const ps=payouts();ps.push(payout);save(KEYS.payouts,ps);
-  selected.forEach(x=>{x.status="Paid";x.payoutId=payout.id;x.paidAt=now();x.updatedAt=now()});save(KEYS.ledger,rows);
-  audit("payout.created",{payoutId:payout.id,amount:payout.amount,count:selected.length});return payout;
+  const paymentReference=text(options.paymentReference)||text(reference)||"PAYOUT-"+new Date().toISOString().slice(0,10);
+  const requestedAmount=options.amount==null?null:num(options.amount);
+  const byAgent={};
+  selected.forEach(x=>{const t=taxBreakdown(x);(byAgent[x.agentId]??=[]).push({row:x,payable:t.payable})});
+  const payoutItems=[];
+  let remaining=requestedAmount==null?Infinity:Math.max(0,requestedAmount);
+  for(const [agentId,items] of Object.entries(byAgent)){
+    for(const item of items){
+      if(remaining<=0)break;
+      const already=num(item.row.paidAmount);
+      const due=Math.max(0,item.payable-already);
+      const paid=Math.min(due,remaining);
+      if(paid<=0)continue;
+      payoutItems.push({commissionId:item.row.id,agentId,amount:paid,payable:item.payable});
+      item.row.paidAmount=already+paid;
+      item.row.paymentReference=paymentReference;
+      item.row.updatedAt=now();
+      item.row.status=item.row.paidAmount+0.005>=item.payable?"Paid":"Partially Paid";
+      if(item.row.status==="Paid")item.row.paidAt=now();
+      remaining-=paid;
+    }
+  }
+  if(!payoutItems.length)return null;
+  const payout={id:uid("PAY"),reference:text(reference)||paymentReference,paymentReference,createdAt:now(),currency:"ZAR",commissionIds:[...new Set(payoutItems.map(x=>x.commissionId))],items:payoutItems,amount:payoutItems.reduce((s,x)=>s+x.amount,0),status:"Paid",taxIncluded:true,reversed:false,reconciled:false};
+  const ps=payouts();ps.push(payout);save(KEYS.payouts,ps);save(KEYS.ledger,rows);
+  audit("payout.created",{payoutId:payout.id,amount:payout.amount,count:payoutItems.length,paymentReference});return payout;
+}
+
+function createAgentPayoutBatch(agentId,{reference="",paymentReference="",amount=null}={}){
+  const ids=ledger().filter(x=>x.agentId===agentId&&x.status==="Approved").map(x=>x.id);
+  return createPayout(ids,reference,{paymentReference,amount});
+}
+function reversePayout(payoutId,{reason="",actorId="finance-local"}={}){
+  const ps=payouts(),p=ps.find(x=>x.id===payoutId);if(!p||p.reversed)return p||null;
+  const rows=ledger();
+  for(const item of (p.items||[])){
+    const row=rows.find(x=>x.id===item.commissionId);if(!row)continue;
+    row.paidAmount=Math.max(0,num(row.paidAmount)-num(item.amount));
+    const payable=taxBreakdown(row).payable;
+    row.status=row.paidAmount<=0?"Approved":row.paidAmount+0.005>=payable?"Paid":"Partially Paid";
+    if(row.status!=="Paid")delete row.paidAt;
+    row.updatedAt=now();
+  }
+  p.reversed=true;p.status="Reversed";p.reversedAt=now();p.reversalReason=text(reason)||"Payout reversal";p.reversedBy=text(actorId);
+  save(KEYS.payouts,ps);save(KEYS.ledger,rows);audit("payout.reversed",{payoutId,reason:p.reversalReason,actorId});return p;
+}
+function reconcilePayout(payoutId,{source="manual",externalReference="",amount=null,note=""}={}){
+  const ps=payouts(),p=ps.find(x=>x.id===payoutId);if(!p)return null;
+  const rec={id:uid("RCN"),payoutId,source:text(source),externalReference:text(externalReference),expectedAmount:num(p.amount),actualAmount:amount==null?num(p.amount):num(amount),difference:(amount==null?num(p.amount):num(amount))-num(p.amount),note:text(note),createdAt:now(),status:"Reconciled"};
+  const all=reconciliations();all.push(rec);save(KEYS.reconciliations,all);p.reconciled=true;p.reconciledAt=now();p.reconciliationId=rec.id;save(KEYS.payouts,ps);audit("payout.reconciled",{payoutId,reconciliationId:rec.id,difference:rec.difference,source:rec.source});return rec;
+}
+function periodCloseReport(periodId){
+  const rows=ledger().filter(x=>x.periodId===periodId),ps=payouts().filter(p=>(p.items||[]).some(i=>rows.some(r=>r.id===i.commissionId)));
+  const tax=rows.map(r=>taxBreakdown(r));
+  return {
+    periodId,status:ensurePeriod(periodId).status,count:rows.length,
+    gross:rows.reduce((s,x)=>s+num(x.gross),0),adjustments:rows.reduce((s,x)=>s+num(x.adjustmentTotal),0),net:rows.reduce((s,x)=>s+num(x.net),0),
+    vat:tax.reduce((s,x)=>s+x.vat,0),withholding:tax.reduce((s,x)=>s+x.withholding,0),payable:tax.reduce((s,x)=>s+x.payable,0),
+    paid:ps.filter(p=>!p.reversed).reduce((s,p)=>s+num(p.amount),0),reversedPayouts:ps.filter(p=>p.reversed).reduce((s,p)=>s+num(p.amount),0),
+    unreconciledPayouts:ps.filter(p=>!p.reversed&&!p.reconciled).length,generatedAt:now()
+  };
+}
+function remittanceStatement(payoutId){
+  const p=payouts().find(x=>x.id===payoutId);if(!p)return null;
+  const rows=ledger(),items=(p.items||[]).map(i=>{const row=rows.find(x=>x.id===i.commissionId);return {...i,agentName:row?.agentName||i.agentId,customer:row?.customer||"",opportunity:row?.opportunity||"",periodId:row?.periodId||"",paymentReference:p.paymentReference}});
+  return {payout:p,items,total:p.amount,currency:p.currency||"ZAR",generatedAt:now()};
 }
 function savePlan(plan){
   const rows=plans(),id=text(plan.id)||uid("PLAN"),i=rows.findIndex(x=>x.id===id);
@@ -219,7 +336,7 @@ function exportRows(){
 
 function summary(){
   const rows=ledger();
-  return {count:rows.length,pending:rows.filter(x=>x.status==="Pending Approval").reduce((s,x)=>s+num(x.net),0),approved:rows.filter(x=>x.status==="Approved").reduce((s,x)=>s+num(x.net),0),paid:rows.filter(x=>x.status==="Paid").reduce((s,x)=>s+num(x.net),0),clawedBack:adjustments().filter(x=>x.type==="Clawback").reduce((s,x)=>s+Math.abs(Math.min(0,num(x.amount))),0)};
+  return {count:rows.length,pending:rows.filter(x=>x.status==="Pending Approval").reduce((s,x)=>s+num(x.net),0),approved:rows.filter(x=>x.status==="Approved").reduce((s,x)=>s+num(x.net),0),partial:rows.filter(x=>x.status==="Partially Paid").reduce((s,x)=>s+num(x.paidAmount),0),paid:rows.filter(x=>x.status==="Paid").reduce((s,x)=>s+num(x.paidAmount||taxBreakdown(x).payable),0),clawedBack:adjustments().filter(x=>x.type==="Clawback").reduce((s,x)=>s+Math.abs(Math.min(0,num(x.amount))),0),unreconciled:payouts().filter(p=>!p.reversed&&!p.reconciled).length};
 }
-global.EasyFileCommissions=Object.freeze({KEYS,load,plans,ledger,payouts,adjustments,disputes,recurring,approvalPolicies,periods,evidence,taxProfiles,ensureDefaultPlan,ensureDefaultApprovalPolicy,saveApprovalPolicy,activeApprovalPolicy,approvalRequirement,approveCommission,periodIdFor,ensurePeriod,isPeriodLocked,lockPeriod,unlockPeriod,reverseCommission,addEvidence,saveTaxProfile,taxBreakdown,effectivePlan,calculate,splitGross,syncQualified,setStatus,addAdjustment,setSplits,createPayout,savePlan,openDispute,resolveDispute,createRecurring,generateRecurring,exportRows,summary});
+global.EasyFileCommissions=Object.freeze({KEYS,load,plans,ledger,payouts,adjustments,disputes,recurring,approvalPolicies,periods,evidence,taxProfiles,reconciliations,accountingMappings,financeHandoffs,ensureDefaultPlan,ensureDefaultAccountingMapping,activeAccountingMapping,saveAccountingMapping,journalRows,createFinanceHandoff,financeHandoffUrl,consumeFinanceHandoff,paymentFileRows,ensureDefaultApprovalPolicy,saveApprovalPolicy,activeApprovalPolicy,approvalRequirement,approveCommission,periodIdFor,ensurePeriod,isPeriodLocked,lockPeriod,unlockPeriod,reverseCommission,addEvidence,saveTaxProfile,taxBreakdown,effectivePlan,calculate,splitGross,syncQualified,setStatus,addAdjustment,setSplits,createPayout,createAgentPayoutBatch,reversePayout,reconcilePayout,periodCloseReport,remittanceStatement,savePlan,openDispute,resolveDispute,createRecurring,generateRecurring,exportRows,summary});
 })(window);
