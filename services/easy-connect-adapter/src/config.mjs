@@ -14,6 +14,14 @@ export function loadConfig(env = process.env) {
       cosmosDatabase: env.AZURE_COSMOS_DATABASE || "",
       cosmosContainer: env.AZURE_COSMOS_CONTAINER || ""
     },
+    worker: {
+      maxConcurrentCalls: positiveInteger(env.EASY_CONNECT_WORKER_CONCURRENCY, 4),
+      maxDeliveryCountBeforeDeadLetter: positiveInteger(env.EASY_CONNECT_WORKER_MAX_DELIVERIES, 5),
+      enableD365Writes: booleanValue(env.EASY_CONNECT_ENABLE_D365_WRITES),
+      enableBusinessCentralWrites: booleanValue(env.EASY_CONNECT_ENABLE_BC_WRITES),
+      d365CustomerEntitySet: String(env.D365_CUSTOMER_ENTITY_SET || "").trim(),
+      d365ExternalKeyColumn: String(env.D365_EXTERNAL_KEY_COLUMN || "").trim()
+    },
     shopify: {
       apiVersion: env.SHOPIFY_API_VERSION || "2026-10",
       shopDomain: normalizeShopDomain(env.SHOPIFY_SHOP_DOMAIN || ""),
@@ -38,6 +46,13 @@ function trimSlash(value) { return String(value || "").trim().replace(/\/+$/, ""
 function normalizePath(value) {
   const path = "/" + String(value || "").trim().replace(/^\/+|\/+$/g, "");
   return path === "/" ? "" : path;
+}
+function booleanValue(value) {
+  return ["1", "true", "yes", "on"].includes(String(value || "").trim().toLowerCase());
+}
+function positiveInteger(value, fallback) {
+  const parsed = Number.parseInt(String(value || ""), 10);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
 }
 function normalizeServiceBusNamespace(value) {
   const raw = String(value || "").trim().toLowerCase();
