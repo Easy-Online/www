@@ -192,8 +192,76 @@ POST /sync
 POST /webhooks/shopify/orders-create
 POST /webhooks/shopify/orders-updated
 POST /webhooks/shopify/fulfillments-create
-GET  /sync/status</pre>
+GET  /sync/status
+GET  /control-plane
+POST /control-plane/mappings
+POST /control-plane/retry</pre>
         <div class="ec-note mt-3">The adapter should verify Shopify webhook HMAC signatures, obtain Microsoft tokens server-side, enforce idempotency keys and keep a durable retry/dead-letter queue.</div>
+      </article>
+
+      <article class="ec-card span-12" id="controlPlane">
+        <div class="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 class="text-lg">Mapping & reconciliation control plane</h2>
+            <p class="text-sm mt-1">Review cross-system mappings, unresolved records and processing exceptions before enabling downstream writes.</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <span id="controlPlaneStatus" class="ec-status status-off">Not connected</span>
+            <button class="ec-btn ec-btn-primary" id="btnControlRefresh" type="button"><i class="fa-solid fa-rotate"></i>Refresh</button>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-3 mt-4">
+          <div class="ec-field lg:col-span-2">
+            <label for="operatorToken">Operator access token</label>
+            <input id="operatorToken" type="password" autocomplete="off" placeholder="Session-only operator token">
+            <p class="text-xs text-gray-500 mt-2">Kept only in this page session. It is never saved to localStorage or included in exported configuration.</p>
+          </div>
+          <div class="ec-note"><strong>Write safety:</strong> approving a mapping updates reconciliation state only. It does not enable Dataverse or Business Central writes.</div>
+        </div>
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mt-4">
+          <div class="ec-card"><p class="text-xs font-black uppercase">Mappings</p><div id="controlMappings" class="text-2xl font-black mt-1">0</div></div>
+          <div class="ec-card"><p class="text-xs font-black uppercase">Unresolved</p><div id="controlUnresolved" class="text-2xl font-black text-yellow-600 mt-1">0</div></div>
+          <div class="ec-card"><p class="text-xs font-black uppercase">Projections</p><div id="controlProjections" class="text-2xl font-black text-blue-600 mt-1">0</div></div>
+          <div class="ec-card"><p class="text-xs font-black uppercase">Exceptions</p><div id="controlExceptions" class="text-2xl font-black text-red-600 mt-1">0</div></div>
+        </div>
+        <div class="grid grid-cols-1 xl:grid-cols-3 gap-4 mt-4">
+          <div class="xl:col-span-2">
+            <h3>Entity mappings</h3>
+            <p class="text-sm mt-1 mb-2">Shopify source identity → EasyFile / Dynamics 365 / Business Central targets.</p>
+            <div class="ec-table-wrap">
+              <table class="ec-table">
+                <thead><tr><th>Source</th><th>External ID</th><th>Targets</th><th>Status</th><th>Updated</th><th>Action</th></tr></thead>
+                <tbody id="controlMappingRows"><tr><td colspan="6" class="text-center text-gray-500">Connect to load mappings.</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+          <aside class="ec-card">
+            <h3>Approve / correct mapping</h3>
+            <p id="selectedMapping" class="text-sm mt-1">Select a mapping from the table.</p>
+            <form id="mappingForm" class="space-y-3 mt-4">
+              <div class="ec-field"><label for="mappingProvider">Target system</label><select id="mappingProvider">
+                <option value="easyFile">EasyFile</option>
+                <option value="dynamics365">Dynamics 365</option>
+                <option value="businessCentral">Business Central</option>
+                <option value="businessCentralCustomer">Business Central customer</option>
+              </select></div>
+              <div class="ec-field"><label for="mappingTargetId">Target ID</label><input id="mappingTargetId" autocomplete="off" placeholder="Existing target record ID"></div>
+              <div class="ec-field"><label for="mappingTargetNumber">Target number (optional)</label><input id="mappingTargetNumber" autocomplete="off" placeholder="e.g. C10000 / SO-1001"></div>
+              <button class="ec-btn ec-btn-primary w-full" type="submit"><i class="fa-solid fa-circle-check"></i>Approve mapping</button>
+              <p class="text-xs text-gray-500">Submit an empty Target ID to clear an incorrect mapping.</p>
+            </form>
+          </aside>
+        </div>
+        <div class="mt-5">
+          <h3>Exceptions & dead-letter state</h3>
+          <p class="text-sm mt-1 mb-2">Failed, retrying and dead-lettered worker events mirrored from durable processing state.</p>
+          <div class="ec-table-wrap">
+            <table class="ec-table">
+              <thead><tr><th>Event</th><th>Source ID</th><th>Status</th><th>Reason</th><th>Updated</th><th>Action</th></tr></thead>
+              <tbody id="controlExceptionRows"><tr><td colspan="6" class="text-center text-gray-500">Connect to load processing exceptions.</td></tr></tbody>
+            </table>
+          </div>
+        </div>
       </article>
 
       <article class="ec-card span-12">
@@ -365,6 +433,7 @@ $("btnExport").addEventListener("click",exportConfig);
 $("btnClearLog").addEventListener("click",()=>{logItems=[];localStorage.removeItem(LOG_KEY);renderLog();});
 hydrate();
 </script>
+<script defer src="assets/js/easy-connect-control-plane.js"></script>
 <script defer src="scripts/sync-nav.js"></script>
 </body>
 </html>
