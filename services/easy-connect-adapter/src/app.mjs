@@ -17,10 +17,11 @@ export function createApp({ config, store, fetchImpl = fetch }) {
       const protectedRoute = path === "/health" || path === "/sync" || path === "/sync/status";
       const operatorRoute = path === "/control-plane" || path.startsWith("/control-plane/");
       if (protectedRoute) {
-        const auth = verifyApiKey(request, config.apiKey);
-        if (!auth.ok) {
-          const status = auth.reason === "auth_not_configured" ? 503 : 401;
-          return response(status, { error: auth.reason }, cors);
+        const serviceAuth = verifyApiKey(request, config.apiKey);
+        const operatorAuth = verifyApiKey(request, config.operatorToken);
+        if (!serviceAuth.ok && !operatorAuth.ok) {
+          const unconfigured = serviceAuth.reason === "auth_not_configured" && operatorAuth.reason === "auth_not_configured";
+          return response(unconfigured ? 503 : 401, { error: unconfigured ? "auth_not_configured" : "invalid_credentials" }, cors);
         }
       }
       if (operatorRoute) {
