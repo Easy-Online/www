@@ -55,3 +55,52 @@ Use a secrets manager in production. Rotate Shopify and Entra credentials and sc
 ## Current boundary
 
 This phase safely receives and validates Shopify events and proves provider connectivity. It does **not** yet post financial documents into Business Central or mutate Dataverse records. Those writes should be added only after entity mapping, tenant isolation, permission scopes, reconciliation and rollback rules are approved.
+
+
+## Orchestration worker
+
+The production image now has two entry points:
+
+- `npm start` — public HTTPS adapter for health checks and signed Shopify webhook ingestion.
+- `npm run worker` — internal Service Bus consumer for projection, mapping and downstream orchestration.
+
+The worker uses PeekLock message settlement with `autoCompleteMessages=false`:
+
+- successful or intentionally ignored events are explicitly completed;
+- retryable failures are abandoned for broker redelivery;
+- permanent failures or events that reach the configured application retry threshold are explicitly dead-lettered.
+
+This follows the Azure Service Bus settlement model and keeps message ownership inside the live receiver session.
+
+### EasyFile projections
+
+EasyFile remains local-first in the browser. The worker therefore does not attempt to mutate another user's browser storage. Instead, it persists canonical server-side projections:
+
+| Shopify entity | EasyFile projection |
+| --- | --- |
+| Customer | CRM contact |
+| Order | Sales order |
+| Product | Inventory item |
+
+A future authenticated EasyFile sync client can claim these projections and write them into the relevant local module with explicit user/session context.
+
+### Downstream write safety
+
+Dataverse and Business Central writes are **off by default**.
+
+Dataverse writes require all of the following:
+
+- `EASY_CONNECT_ENABLE_D365_WRITES=true`;
+- an approved Dataverse entity set;
+- an approved alternate-key column;
+- the alternate key to exist in Dataverse.
+
+The worker uses Web API `PATCH` upsert semantics only after those controls are configured.
+
+Business Central writes require:
+
+- `EASY_CONNECT_ENABLE_BC_WRITES=true`;
+- `BC_COMPANY_ID`;
+- an existing Business Central customer mapping on the Easy Connect entity link.
+
+An order is never created in Business Central by guessing a customer.
