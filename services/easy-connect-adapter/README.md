@@ -11,7 +11,7 @@ Server-side integration boundary for the EasyFile **Easy Connect** module.
 - Microsoft Entra client-credentials token acquisition.
 - Dynamics 365 / Dataverse `WhoAmI` connectivity test.
 - Dynamics 365 Business Central companies API connectivity test.
-- CORS allow-listing and server-side-only credential handling.
+- CORS allow-listing, constant-time adapter API-key validation and server-side-only credential handling.
 
 ## Run locally
 
@@ -42,7 +42,7 @@ http://localhost:8787/api/easy-connect
 
 ## Security boundary
 
-Secrets belong in the adapter runtime, not in `easy-connect.html`, localStorage, source control or client-side JavaScript.
+Secrets belong in the adapter runtime, not in `easy-connect.html`, localStorage, source control or client-side JavaScript.\n\nOperational endpoints (`/health`, `/sync`, `/sync/status`) fail closed unless `EASY_CONNECT_API_KEY` is configured and supplied as `Authorization: Bearer <key>` or `X-Easy-Connect-Key`. Shopify webhook endpoints use Shopify HMAC verification instead. In the final web architecture, terminate end-user identity/session authentication at a trusted gateway rather than embedding this service credential in the static page.
 
 Use a secrets manager in production. Rotate Shopify and Entra credentials and scope access to the minimum required permissions.
 
