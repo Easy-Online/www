@@ -29,6 +29,7 @@ Before enabling the Container App:
 1. Build and push an immutable Easy Connect adapter image to ACR.
 2. Seed these Key Vault secrets using an approved secret-management process:
    - `easy-connect-api-key`
+   - `easy-connect-operator-token`
    - `shopify-access-token`
    - `shopify-webhook-secret`
    - `microsoft-tenant-id`
@@ -81,3 +82,8 @@ When `deploy_container_app=true`, Terraform defines two independent Container Ap
 Both apps use the same user-assigned managed identity. The worker has Service Bus receiver and Cosmos DB data access but no public endpoint.
 
 Provider mutation switches default to false. Terraform also blocks enabling Dataverse writes without the configured entity set and alternate-key column, and blocks Business Central writes without a company ID.
+
+
+### Operator access
+
+The public adapter references `easy-connect-operator-token` from Key Vault separately from the service API key. Use it only as a short-lived operator credential for the Easy Connect control plane. It is not injected into the worker Container App.

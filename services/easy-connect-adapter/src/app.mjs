@@ -15,8 +15,17 @@ export function createApp({ config, store, fetchImpl = fetch }) {
 
     try {
       const protectedRoute = path === "/health" || path === "/sync" || path === "/sync/status";
+      const operatorRoute = path === "/control-plane" || path.startsWith("/control-plane/");
       if (protectedRoute) {
-        const auth = verifyApiKey(request, config.apiKey);
+        const serviceAuth = verifyApiKey(request, config.apiKey);
+        const operatorAuth = verifyApiKey(request, config.operatorToken);
+        if (!serviceAuth.ok && !operatorAuth.ok) {
+          const unconfigured = serviceAuth.reason === "auth_not_configured" && operatorAuth.reason === "auth_not_configured";
+          return response(unconfigured ? 503 : 401, { error: unconfigured ? "auth_not_configured" : "invalid_credentials" }, cors);
+        }
+      }
+      if (operatorRoute) {
+        const auth = verifyApiKey(request, config.operatorToken);
         if (!auth.ok) {
           const status = auth.reason === "auth_not_configured" ? 503 : 401;
           return response(status, { error: auth.reason }, cors);
@@ -38,12 +47,38 @@ export function createApp({ config, store, fetchImpl = fetch }) {
           message: "Sync request accepted. Webhook-driven Shopify events are available through /sync/status."
         }, cors);
       }
+      if (request.method === "GET" && path === "/control-plane") {
+        return response(200, await store.controlPlaneSnapshot(), cors);
+      }
+      if (request.method === "POST" && path === "/control-plane/mappings") {
+        const body = await request.json().catch(() => ({}));
+        const result = await store.updateEntityLinkTarget({
+          id: body.id,
+          partitionKey: body.partitionKey,
+          provider: body.provider,
+          target: body.target,
+          approvedBy: "operator"
+        });
+        return response(200, { updated: true, mapping: result }, cors);
+      }
+      if (request.method === "POST" && path === "/control-plane/retry") {
+        const body = await request.json().catch(() => ({}));
+        const result = await store.retryEvent({
+          id: body.id,
+          partitionKey: body.partitionKey
+        });
+        return response(202, { accepted: true, ...result }, cors);
+      }
       if (request.method === "POST" && path.startsWith("/webhooks/shopify/")) {
         return await handleShopifyWebhook(request, path, config, store, cors);
       }
       return response(404, { error: "not_found" }, cors);
     } catch (error) {
-      return response(500, { error: "adapter_error", message: error.message }, cors);
+      const status = Number(error?.statusCode) || 500;
+      return response(status, {
+        error: status >= 500 ? "adapter_error" : "request_error",
+        message: String(error?.message || "Easy Connect request failed")
+      }, cors);
     }
   };
 }

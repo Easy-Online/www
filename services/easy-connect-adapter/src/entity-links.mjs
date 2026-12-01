@@ -40,6 +40,10 @@ export function mergeEntityLink(existing, candidate) {
       ...candidate.targets,
       ...(existing.targets || {})
     },
+    approvals: {
+      ...(candidate.approvals || {}),
+      ...(existing.approvals || {})
+    },
     updatedAt: candidate.updatedAt
   };
 }

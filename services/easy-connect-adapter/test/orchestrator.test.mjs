@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { orchestrateEvent } from "../src/orchestrator.mjs";
 import { buildDataverseCustomerPlan, buildBusinessCentralOrderPlan } from "../src/downstream.mjs";
 import { buildEasyFileProjection } from "../src/projections.mjs";
+import { buildEntityLinkCandidate } from "../src/entity-links.mjs";
 
 function config(overrides = {}) {
   return {
@@ -132,7 +133,13 @@ test("Dataverse write plan requires explicit alternate-key configuration and ena
   const link = {
     sourceKey:"shopify:example.myshopify.com:customer:gid://shopify/Customer/42"
   };
-  const disabled = buildDataverseCustomerPlan(event, link, config());
+  const missingEntitySet = buildDataverseCustomerPlan(event, link, config());
+  assert.equal(missingEntitySet.enabled, false);
+  assert.match(missingEntitySet.blockedReason, /entity set/i);
+
+  const disabled = buildDataverseCustomerPlan(event, link, config({
+    worker:{ d365CustomerEntitySet:"contacts" }
+  }));
   assert.equal(disabled.enabled, false);
   assert.match(disabled.blockedReason, /alternate key/i);
 
@@ -191,4 +198,80 @@ test("projection IDs are deterministic for the same source link", () => {
     source:{provider:"shopify",tenant:"example.myshopify.com",entityType:"customer",id:event.sourceId}
   };
   assert.equal(buildEasyFileProjection(event, link).id, buildEasyFileProjection(event, link).id);
+});
+
+
+test("approved Dataverse target is addressed directly instead of the Shopify alternate key", () => {
+  const approvedId = "11111111-1111-4111-8111-111111111111";
+  const plan = buildDataverseCustomerPlan(customerEvent(), {
+    sourceKey:"shopify:example.myshopify.com:customer:gid://shopify/Customer/42",
+    targets:{ dynamics365:{ id:approvedId } },
+    approvals:{ dynamics365:{ status:"approved" } }
+  }, config({
+    worker:{
+      enableD365Writes:true,
+      d365CustomerEntitySet:"contacts",
+      d365ExternalKeyColumn:"new_externalkey"
+    }
+  }));
+
+  assert.equal(plan.enabled, true);
+  assert.equal(plan.targetMode, "record-id");
+  assert.equal(plan.recordId, approvedId);
+  assert.equal(plan.key, undefined);
+});
+
+test("worker preserves an operator-approved Dataverse mapping after a successful update", async () => {
+  const approvedId = "11111111-1111-4111-8111-111111111111";
+  const differentResponseId = "22222222-2222-4222-8222-222222222222";
+  const event = customerEvent();
+  const candidate = buildEntityLinkCandidate({ ...event, id:event.sourceId });
+  const approved = {
+    ...candidate,
+    targets:{ ...candidate.targets, dynamics365:{ id:approvedId } },
+    approvals:{ dynamics365:{ status:"approved", approvedBy:"operator", approvedAt:"2026-12-01T12:00:00.000Z" } }
+  };
+  const repo = repository();
+  repo.state.links.set(candidate.id, structuredClone(approved));
+
+  const requested = [];
+  const fakeFetch = async (url, options = {}) => {
+    requested.push({ url:String(url), method:options.method || "GET" });
+    if (new URL(String(url)).hostname === "login.microsoftonline.com") {
+      return new Response(JSON.stringify({ access_token:"token" }), {
+        status:200,
+        headers:{ "content-type":"application/json" }
+      });
+    }
+    return new Response(JSON.stringify({ contactid:differentResponseId }), {
+      status:200,
+      headers:{ "content-type":"application/json" }
+    });
+  };
+
+  const result = await orchestrateEvent(event, {
+    repository:repo,
+    config:config({
+      worker:{
+        enableD365Writes:true,
+        d365CustomerEntitySet:"contacts",
+        d365ExternalKeyColumn:"new_externalkey"
+      },
+      microsoft:{
+        tenantId:"tenant",
+        clientId:"client",
+        clientSecret:"secret",
+        d365EnvironmentUrl:"https://org.crm.dynamics.com"
+      }
+    }),
+    fetchImpl:fakeFetch
+  });
+
+  const patchCall = requested.find(call => call.method === "PATCH");
+  assert.ok(patchCall);
+  assert.match(patchCall.url, new RegExp(approvedId));
+  assert.doesNotMatch(patchCall.url, /new_externalkey/);
+  assert.equal(result.entityLink.targets.dynamics365.id, approvedId);
+  assert.equal(result.entityLink.approvals.dynamics365.status, "approved");
+  assert.equal(repo.state.links.get(candidate.id).targets.dynamics365.id, approvedId);
 });

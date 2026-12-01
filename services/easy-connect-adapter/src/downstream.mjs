@@ -3,13 +3,35 @@ import { microsoftToken } from "./providers.mjs";
 export function buildDataverseCustomerPlan(event, entityLink, config) {
   if (event.entity !== "Customer") return null;
   const entitySet = String(config.worker.d365CustomerEntitySet || "").trim();
-  const keyColumn = String(config.worker.d365ExternalKeyColumn || "").trim();
-  if (!entitySet || !keyColumn) {
+  if (!entitySet) {
     return {
       provider: "d365",
       action: "upsert-customer",
       enabled: false,
-      blockedReason: "Dataverse entity set and alternate key column are not configured"
+      blockedReason: "Dataverse entity set is not configured"
+    };
+  }
+
+  const approvedTarget = entityLink.approvals?.dynamics365?.status === "approved"
+    ? entityLink.targets?.dynamics365?.id
+    : null;
+  const recordId = approvedTarget ? dataverseGuidFromValue(approvedTarget) : "";
+  if (approvedTarget && !recordId) {
+    return {
+      provider: "d365",
+      action: "update-approved-customer",
+      enabled: false,
+      blockedReason: "Approved Dynamics 365 target must contain a valid Dataverse GUID"
+    };
+  }
+
+  const keyColumn = String(config.worker.d365ExternalKeyColumn || "").trim();
+  if (!recordId && !keyColumn) {
+    return {
+      provider: "d365",
+      action: "upsert-customer",
+      enabled: false,
+      blockedReason: "Dataverse alternate key column is not configured"
     };
   }
 
@@ -25,11 +47,13 @@ export function buildDataverseCustomerPlan(event, entityLink, config) {
 
   return {
     provider: "d365",
-    action: "upsert-customer",
+    action: recordId ? "update-approved-customer" : "upsert-customer",
     enabled: Boolean(config.worker.enableD365Writes),
-    key: sourceKey,
+    targetMode: recordId ? "record-id" : "alternate-key",
+    recordId: recordId || undefined,
+    key: recordId ? undefined : sourceKey,
     entitySet,
-    keyColumn,
+    keyColumn: recordId ? undefined : keyColumn,
     body
   };
 }
@@ -66,9 +90,11 @@ export async function executeDataverseCustomerPlan(plan, config, fetchImpl = fet
   const environment = config.microsoft.d365EnvironmentUrl;
   if (!environment) throw permanent("D365_ENVIRONMENT_URL is not configured");
   const token = await microsoftToken(config, environment + "/.default", fetchImpl);
+  const targetSelector = plan.targetMode === "record-id"
+    ? plan.recordId
+    : encodeURIComponent(plan.keyColumn) + "='" + escapeODataString(plan.key) + "'";
   const url = environment + "/api/data/v9.2/" +
-    encodeURIComponent(plan.entitySet) + "(" +
-    encodeURIComponent(plan.keyColumn) + "='" + escapeODataString(plan.key) + "')";
+    encodeURIComponent(plan.entitySet) + "(" + targetSelector + ")";
 
   const response = await fetchImpl(url, {
     method: "PATCH",
@@ -85,7 +111,7 @@ export async function executeDataverseCustomerPlan(plan, config, fetchImpl = fet
   return {
     executed: true,
     provider: "d365",
-    id: primaryGuid(body) || response.headers.get("odata-entityid") || ""
+    id: primaryGuid(body) || plan.recordId || dataverseGuidFromValue(response.headers.get("odata-entityid")) || ""
   };
 }
 
@@ -130,6 +156,11 @@ function permanent(message) {
 
 function escapeODataString(value) {
   return encodeURIComponent(String(value || "").replaceAll("'", "''"));
+}
+
+function dataverseGuidFromValue(value) {
+  const match = String(value || "").match(/[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/i);
+  return match ? match[0].toLowerCase() : "";
 }
 
 function primaryGuid(body) {
