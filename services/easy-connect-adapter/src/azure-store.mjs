@@ -37,6 +37,7 @@ export class AzureEventStore {
   async addEvent(event, dedupeId) {
     const partitionKey = eventPartitionKey(event);
     const key = String(dedupeId || event.webhookId || event.eventId || event.id || "").trim();
+    const eventDocument = toEventDocument(event, key, partitionKey);
     const dedupe = {
       id: "dedupe-" + safeId(key || event.id),
       documentType: "dedupe",
@@ -47,57 +48,78 @@ export class AzureEventStore {
       createdAt: new Date().toISOString()
     };
 
+    let recovered = false;
     try {
       await this.container.items.create(dedupe);
     } catch (error) {
-      if (isConflict(error)) {
-        return { duplicate: true, state: await this.status() };
+      if (!isConflict(error)) throw error;
+      const existing = await this.readItem(eventDocument.id, partitionKey);
+      if (!existing) {
+        recovered = true;
+      } else if (existing.status === "failed") {
+        await this.dispatch(existing, key);
+        await this.container.items.upsert({
+          ...existing,
+          status: "pending",
+          error: null,
+          updated: new Date().toISOString()
+        });
+        return { duplicate: false, retried: true, state: await this.status() };
+      } else {
+        return { duplicate: true, retried: false, state: await this.status() };
       }
-      throw error;
     }
 
-    const storedEvent = {
-      ...event,
-      id: "event-" + safeId(key || event.id),
-      sourceId: String(event.id || ""),
-      documentType: "event",
-      partitionKey,
-      updated: event.updated || new Date().toISOString()
-    };
+    if (!recovered) {
+      await this.container.items.create(eventDocument);
+    } else {
+      try {
+        await this.container.items.create(eventDocument);
+      } catch (error) {
+        if (!isConflict(error)) throw error;
+      }
+    }
+
+    const candidate = buildEntityLinkCandidate(event);
+    if (candidate) await this.upsertEntityLink(candidate);
 
     try {
-      await this.container.items.create(storedEvent);
-      const candidate = buildEntityLinkCandidate(event);
-      if (candidate) await this.upsertEntityLink(candidate);
-
-      await this.sender.sendMessages({
-        body: storedEvent,
-        messageId: key || storedEvent.id,
-        contentType: "application/json",
-        correlationId: event.eventId || event.webhookId || key || storedEvent.id,
-        applicationProperties: {
-          provider: event.provider || "",
-          entity: event.entity || "",
-          topic: event.topic || "",
-          shopDomain: event.shopDomain || ""
-        }
-      });
+      await this.dispatch(eventDocument, key);
     } catch (error) {
-      await this.markFailed(storedEvent, error);
+      await this.markFailed(eventDocument, error);
       throw error;
     }
 
-    return { duplicate: false, state: await this.status() };
+    return { duplicate: false, retried: false, state: await this.status() };
+  }
+
+  async dispatch(eventDocument, key) {
+    await this.sender.sendMessages({
+      body: eventDocument,
+      messageId: key || eventDocument.id,
+      contentType: "application/json",
+      correlationId: eventDocument.eventId || eventDocument.webhookId || key || eventDocument.id,
+      applicationProperties: {
+        provider: eventDocument.provider || "",
+        entity: eventDocument.entity || "",
+        topic: eventDocument.topic || "",
+        shopDomain: eventDocument.shopDomain || ""
+      }
+    });
+  }
+
+  async readItem(id, partitionKey) {
+    try {
+      const result = await this.container.item(id, partitionKey).read();
+      return result.resource || null;
+    } catch (error) {
+      if (isNotFound(error)) return null;
+      throw error;
+    }
   }
 
   async upsertEntityLink(candidate) {
-    let existing = null;
-    try {
-      const result = await this.container.item(candidate.id, candidate.partitionKey).read();
-      existing = result.resource || null;
-    } catch (error) {
-      if (!isNotFound(error)) throw error;
-    }
+    const existing = await this.readItem(candidate.id, candidate.partitionKey);
     const document = mergeEntityLink(existing, candidate);
     await this.container.items.upsert(document);
     return document;
@@ -146,6 +168,17 @@ export function hasAzureDurableConfig(config) {
     config?.azure?.cosmosDatabase &&
     config?.azure?.cosmosContainer
   );
+}
+
+function toEventDocument(event, key, partitionKey) {
+  return {
+    ...event,
+    id: "event-" + safeId(key || event.id),
+    sourceId: String(event.id || ""),
+    documentType: "event",
+    partitionKey,
+    updated: event.updated || new Date().toISOString()
+  };
 }
 
 function assertAzureConfig(config) {
