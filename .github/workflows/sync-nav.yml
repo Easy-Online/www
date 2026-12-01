@@ -35,6 +35,9 @@ jobs:
       - name: Validate source integrity
         run: node tools/validate-source-integrity.js
 
+      - name: Validate SEO and social metadata
+        run: node tools/validate-metadata.mjs
+
       - name: Generate canonical navigation in build workspace
         run: node tools/inject-nav.js
 
