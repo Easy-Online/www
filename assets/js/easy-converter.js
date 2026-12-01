@@ -402,7 +402,8 @@ function exportXlsx(){
     while(wb.SheetNames.some(existing=>existing.toLowerCase()===name.toLowerCase())){const tail=` (${suffix++})`;name=base.slice(0,31-tail.length)+tail;}
     window.XLSX.utils.book_append_sheet(wb,window.XLSX.utils.aoa_to_sheet(table.rows.map(r=>r.map(safeCell))),name);
   });
-  window.XLSX.writeFile(wb,`${baseName()}.xlsx`,{compression:true});
+  const bytes=window.XLSX.write(wb,{bookType:"xlsx",type:"array",compression:true});
+  downloadBlob(new Blob([bytes],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}),`${baseName()}.xlsx`);
 }
 async function exportDocx(){
   if(!window.docx?.Document || !window.docx?.Packer){
