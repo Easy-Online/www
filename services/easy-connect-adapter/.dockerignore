@@ -1,0 +1,7 @@
+.data
+.env
+.env.*
+node_modules
+test
+README.md
+npm-debug.log*
