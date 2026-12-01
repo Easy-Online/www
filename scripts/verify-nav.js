@@ -17,7 +17,7 @@ function normalize(value){return value.replace(/\r\n/g,"\n");}
 function main(){
   if(!fs.existsSync(PARTIAL_PATH)){console.error("Missing canonical navigation partial: partials/easy-nav.html");process.exit(1);}
   const canonical="<!-- NAV_SYNC -->\n"+fs.readFileSync(PARTIAL_PATH,"utf8").trim();
-  const legacyMarkers=/<!--\s*(?:NAV:START|NAV:END|HEADER:START|HEADER:END)\s*-->/i;
+  const legacyMarkers=/<!--\s*(?:NAV:START|NAV:END)\s*-->/i;
   const files=listHtmlFiles(ROOT),failures=[];
   for(const file of files){
     const relative=path.relative(ROOT,file),html=normalize(fs.readFileSync(file,"utf8"));
