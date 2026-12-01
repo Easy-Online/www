@@ -1,130 +1,35 @@
-/* scripts/verify-nav.js
- *
- * Validates that every *.html file is enrolled in nav automation and
- * contains the canonical nav block. Also validates header enforcement:
- *  - index.html: header is OPTIONAL (not enforced)
- *  - all other HTML pages: must contain header markers and a Dashboard button link.
- *
- * Checks:
- *  1) Enrollment marker exists: <!-- NAV_SYNC: scripts/sync-nav.js -->
- *  2) NAV markers exist: <!-- NAV:START --> ... <!-- NAV:END -->
- *  3) The nav block matches partials/nav.html exactly (normalized)
- *  4) (Except index.html) header markers exist: <!-- HEADER:START --> ... <!-- HEADER:END -->
- *  5) (Except index.html) header contains Dashboard link to index.html
- *
- * Usage:
- *  node scripts/verify-nav.js
- */
-
-const fs = require("fs");
-const path = require("path");
-
-const REPO_ROOT = process.cwd();
-const NAV_TEMPLATE_PATH = path.join(REPO_ROOT, "partials", "nav.html");
-
-const NAV_START = "<!-- NAV:START -->";
-const NAV_END = "<!-- NAV:END -->";
-const NAV_SYNC_MARKER = "<!-- NAV_SYNC: scripts/sync-nav.js -->";
-
-const HEADER_START = "<!-- HEADER:START -->";
-const HEADER_END = "<!-- HEADER:END -->";
-
-function listHtmlFilesRecursive(dir) {
-  const out = [];
-  const items = fs.readdirSync(dir, { withFileTypes: true });
-
-  for (const it of items) {
-    const full = path.join(dir, it.name);
-
-    if (it.isDirectory()) {
-      if ([".git", "node_modules", "dist", "build", ".github"].includes(it.name)) continue;
-      out.push(...listHtmlFilesRecursive(full));
-      continue;
-    }
-
-    if (it.isFile() && it.name.toLowerCase().endsWith(".html")) out.push(full);
+#!/usr/bin/env node
+"use strict";
+const fs=require("node:fs");
+const path=require("node:path");
+const ROOT=process.cwd();
+const PARTIAL_PATH=path.join(ROOT,"partials","easy-nav.html");
+const EXCLUDED=new Set([".git","node_modules","dist","build",".github","partials","brand"]);
+function listHtmlFiles(dir){
+  const files=[];
+  for(const entry of fs.readdirSync(dir,{withFileTypes:true})){
+    if(entry.isDirectory()){if(!EXCLUDED.has(entry.name))files.push(...listHtmlFiles(path.join(dir,entry.name)));}
+    else if(entry.isFile()&&entry.name.toLowerCase().endsWith(".html"))files.push(path.join(dir,entry.name));
   }
-
-  return out;
+  return files;
 }
-
-function normalize(s) {
-  return s.replace(/\r\n/g, "\n").trim();
-}
-
-function extractBlock(html, startMarker, endMarker) {
-  const s = html.indexOf(startMarker);
-  const e = html.indexOf(endMarker);
-  if (s === -1 || e === -1 || e < s) return null;
-  return html.slice(s, e + endMarker.length);
-}
-
-function main() {
-  if (!fs.existsSync(NAV_TEMPLATE_PATH)) {
-    console.error(`❌ Missing ${path.relative(REPO_ROOT, NAV_TEMPLATE_PATH)}.`);
-    console.error(`Fix: run "node scripts/sync-nav.js" first so partials/nav.html is generated.`);
-    process.exit(1);
+function normalize(value){return value.replace(/\r\n/g,"\n");}
+function main(){
+  if(!fs.existsSync(PARTIAL_PATH)){console.error("Missing canonical navigation partial: partials/easy-nav.html");process.exit(1);}
+  const canonical="<!-- NAV_SYNC -->\n"+fs.readFileSync(PARTIAL_PATH,"utf8").trim();
+  const legacyMarkers=/<!--\s*(?:NAV:START|NAV:END)\s*-->/i;
+  const files=listHtmlFiles(ROOT),failures=[];
+  for(const file of files){
+    const relative=path.relative(ROOT,file),html=normalize(fs.readFileSync(file,"utf8"));
+    const markerCount=(html.match(/<!--\s*NAV_SYNC\s*-->/gi)||[]).length;
+    const bodyStart=html.search(/<body\b[^>]*>/i),canonicalStart=html.indexOf(canonical);
+    if(markerCount!==1)failures.push(relative+": expected exactly one NAV_SYNC marker; found "+markerCount);
+    else if(canonicalStart<0||(bodyStart>=0&&canonicalStart<bodyStart))failures.push(relative+": canonical partial is missing or outside the body");
+    if(legacyMarkers.test(html))failures.push(relative+": contains retired NAV/HEADER marker comments");
+    const tags=html.match(/<script\b[^>]*\bsrc=["'](?:\.\/)?scripts\/sync-nav\.js["'][^>]*>/gi)||[];
+    if(tags.length!==1||!/\bdefer\b/i.test(tags[0]||""))failures.push(relative+": expected one deferred scripts/sync-nav.js loader; found "+tags.length);
   }
-
-  const canonicalNav = normalize(fs.readFileSync(NAV_TEMPLATE_PATH, "utf8"));
-  const htmlFiles = listHtmlFilesRecursive(REPO_ROOT);
-
-  const failures = [];
-
-  for (const file of htmlFiles) {
-    const rel = path.relative(REPO_ROOT, file);
-
-    // Don't validate the nav partial as a "page"
-    if (path.resolve(file) === path.resolve(NAV_TEMPLATE_PATH)) continue;
-
-    const filename = path.basename(file).toLowerCase();
-    const isIndex = filename === "index.html";
-
-    const html = fs.readFileSync(file, "utf8");
-
-    // 1) Enrollment marker
-    if (!html.includes(NAV_SYNC_MARKER)) {
-      failures.push({ file: rel, issue: "Missing NAV_SYNC marker (page not enrolled)." });
-      continue;
-    }
-
-    // 2) NAV markers
-    const navBlock = extractBlock(html, NAV_START, NAV_END);
-    if (!navBlock) {
-      failures.push({ file: rel, issue: "Missing NAV markers (NAV:START/NAV:END)." });
-      continue;
-    }
-
-    // 3) Canonical nav match
-    if (normalize(navBlock) !== canonicalNav) {
-      failures.push({ file: rel, issue: "Nav block differs from partials/nav.html canonical nav." });
-      continue;
-    }
-
-    // 4/5) Header enforcement (except index.html)
-    if (!isIndex) {
-      const headerBlock = extractBlock(html, HEADER_START, HEADER_END);
-      if (!headerBlock) {
-        failures.push({ file: rel, issue: "Missing HEADER markers (HEADER:START/HEADER:END) on non-index page." });
-        continue;
-      }
-
-      // Must contain Dashboard link
-      if (!/href\s*=\s*["']index\.html["']/i.test(headerBlock)) {
-        failures.push({ file: rel, issue: 'Header missing Dashboard link to index.html.' });
-        continue;
-      }
-    }
-  }
-
-  if (failures.length) {
-    console.error("\n❌ VERIFICATION FAILED\n");
-    for (const f of failures) console.error(`- ${f.file}: ${f.issue}`);
-    console.error(`\nFix: run "node scripts/sync-nav.js" and commit the changes.\n`);
-    process.exit(2);
-  }
-
-  console.log("✅ VERIFICATION PASSED: All HTML pages are enrolled, nav is canonical, and headers are enforced.");
+  if(failures.length){console.error("Navigation contract failed:");for(const failure of failures)console.error("- "+failure);process.exit(1);}
+  console.log("Navigation contract passed for "+files.length+" HTML pages.");
 }
-
 main();
