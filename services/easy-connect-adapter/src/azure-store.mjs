@@ -142,26 +142,42 @@ export class AzureEventStore {
   }
 
   async controlPlaneSnapshot() {
-    const [events, mappings, projections] = await Promise.all([
-      this.queryDocuments("event", 200, "updated"),
+    const [
+      mappings,
+      projections,
+      exceptions,
+      mappingCount,
+      unresolvedCount,
+      projectionCount,
+      failedCount,
+      deadLetteredCount,
+      retryingCount
+    ] = await Promise.all([
       this.queryDocuments("entity-link", 200, "updatedAt"),
-      this.queryDocuments("easyfile-projection", 200, "updatedAt")
+      this.queryDocuments("easyfile-projection", 200, "updatedAt"),
+      this.queryExceptions(200),
+      this.countDocuments("entity-link"),
+      this.countUnresolvedMappings(),
+      this.countDocuments("easyfile-projection"),
+      this.countDocuments("event", "failed"),
+      this.countDocuments("event", "dead-lettered"),
+      this.countDocuments("event", "retrying")
     ]);
-    const unresolved = mappings.filter(link => !isMappingResolved(link));
+
     return {
       backend: "azure",
       generatedAt: new Date().toISOString(),
       counts: {
-        mappings: mappings.length,
-        unresolved: unresolved.length,
-        projections: projections.length,
-        failed: events.filter(event => event.status === "failed").length,
-        deadLettered: events.filter(event => event.status === "dead-lettered").length,
-        retrying: events.filter(event => event.status === "retrying").length
+        mappings: mappingCount,
+        unresolved: unresolvedCount,
+        projections: projectionCount,
+        failed: failedCount,
+        deadLettered: deadLetteredCount,
+        retrying: retryingCount
       },
       mappings,
       projections,
-      exceptions: events.filter(event => ["failed", "dead-lettered", "retrying"].includes(event.status))
+      exceptions
     };
   }
 
@@ -174,6 +190,55 @@ export class AzureEventStore {
     };
     const { resources = [] } = await this.container.items.query(query).fetchAll();
     return resources;
+  }
+
+  async queryExceptions(limit = 200) {
+    const safeLimit = Math.min(Math.max(Number(limit) || 200, 1), 500);
+    const query = {
+      query: `SELECT TOP ${safeLimit} * FROM c WHERE c.documentType = @type AND (c.status = @failed OR c.status = @dead OR c.status = @retrying) ORDER BY c.updated DESC`,
+      parameters: [
+        { name: "@type", value: "event" },
+        { name: "@failed", value: "failed" },
+        { name: "@dead", value: "dead-lettered" },
+        { name: "@retrying", value: "retrying" }
+      ]
+    };
+    const { resources = [] } = await this.container.items.query(query).fetchAll();
+    return resources;
+  }
+
+  async countDocuments(documentType, status = null) {
+    const query = status ? {
+      query: "SELECT VALUE COUNT(1) FROM c WHERE c.documentType = @type AND c.status = @status",
+      parameters: [
+        { name: "@type", value: documentType },
+        { name: "@status", value: status }
+      ]
+    } : {
+      query: "SELECT VALUE COUNT(1) FROM c WHERE c.documentType = @type",
+      parameters: [{ name: "@type", value: documentType }]
+    };
+    return this.queryScalar(query);
+  }
+
+  async countUnresolvedMappings() {
+    const missing = path => `(NOT IS_DEFINED(${path}) OR IS_NULL(${path}))`;
+    const query = {
+      query: `SELECT VALUE COUNT(1) FROM c WHERE c.documentType = @type AND (
+        (c.source.entityType = "customer" AND (${missing("c.targets.easyFile")} OR ${missing("c.targets.dynamics365")} OR ${missing("c.targets.businessCentralCustomer")}))
+        OR (c.source.entityType = "order" AND (${missing("c.targets.easyFile")} OR ${missing("c.targets.businessCentral")}))
+        OR (c.source.entityType = "product" AND (${missing("c.targets.easyFile")} OR ${missing("c.targets.businessCentral")}))
+        OR ((c.source.entityType != "customer" AND c.source.entityType != "order" AND c.source.entityType != "product") AND ${missing("c.targets.easyFile")})
+      )`,
+      parameters: [{ name: "@type", value: "entity-link" }]
+    };
+    return this.queryScalar(query);
+  }
+
+  async queryScalar(query) {
+    const { resources = [] } = await this.container.items.query(query).fetchAll();
+    const value = Number(resources[0] || 0);
+    return Number.isFinite(value) ? value : 0;
   }
 
   async updateEntityLinkTarget({ id, partitionKey, provider, target, approvedBy = "operator" }) {
