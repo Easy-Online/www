@@ -141,6 +141,86 @@ export class AzureEventStore {
     }
   }
 
+  async controlPlaneSnapshot() {
+    const [events, mappings, projections] = await Promise.all([
+      this.queryDocuments("event", 200, "updated"),
+      this.queryDocuments("entity-link", 200, "updatedAt"),
+      this.queryDocuments("easyfile-projection", 200, "updatedAt")
+    ]);
+    const unresolved = mappings.filter(link => {
+      const targets = link.targets || {};
+      return !targets.easyFile || !targets.dynamics365 || !targets.businessCentral;
+    });
+    return {
+      backend: "azure",
+      generatedAt: new Date().toISOString(),
+      counts: {
+        mappings: mappings.length,
+        unresolved: unresolved.length,
+        projections: projections.length,
+        failed: events.filter(event => event.status === "failed").length,
+        deadLettered: events.filter(event => event.status === "dead-lettered").length,
+        retrying: events.filter(event => event.status === "retrying").length
+      },
+      mappings,
+      projections,
+      exceptions: events.filter(event => ["failed", "dead-lettered", "retrying"].includes(event.status))
+    };
+  }
+
+  async queryDocuments(documentType, limit = 100, orderField = "updated") {
+    const safeLimit = Math.min(Math.max(Number(limit) || 100, 1), 500);
+    const allowedOrder = ["updated", "updatedAt", "createdAt"].includes(orderField) ? orderField : "updated";
+    const query = {
+      query: `SELECT TOP ${safeLimit} * FROM c WHERE c.documentType = @type ORDER BY c.${allowedOrder} DESC`,
+      parameters: [{ name: "@type", value: documentType }]
+    };
+    const { resources = [] } = await this.container.items.query(query).fetchAll();
+    return resources;
+  }
+
+  async updateEntityLinkTarget({ id, partitionKey, provider, target, approvedBy = "operator" }) {
+    validateTargetProvider(provider);
+    if (!id || !partitionKey) throw badRequest("id and partitionKey are required");
+    const link = await this.readItem(id, partitionKey);
+    if (!link || link.documentType !== "entity-link") throw notFound("Entity link not found");
+    link.targets ||= {};
+    link.approvals ||= {};
+    link.targets[provider] = target && target.id ? {
+      id: String(target.id),
+      ...(target.number ? { number: String(target.number) } : {})
+    } : null;
+    link.approvals[provider] = {
+      status: target && target.id ? "approved" : "cleared",
+      approvedAt: new Date().toISOString(),
+      approvedBy
+    };
+    link.updatedAt = new Date().toISOString();
+    await this.container.items.upsert(link);
+    return link;
+  }
+
+  async retryEvent({ id, partitionKey }) {
+    if (!id || !partitionKey) throw badRequest("id and partitionKey are required");
+    const event = await this.readItem(id, partitionKey);
+    if (!event || event.documentType !== "event") throw notFound("Event not found");
+    const key = String(event.webhookId || event.eventId || event.sourceId || event.id);
+    await this.dispatch(event, key);
+    const updated = {
+      ...event,
+      status: "pending",
+      error: null,
+      processing: {
+        ...(event.processing || {}),
+        retryRequestedAt: new Date().toISOString(),
+        queued: true
+      },
+      updated: new Date().toISOString()
+    };
+    await this.container.items.upsert(updated);
+    return { queued: true, event: updated };
+  }
+
   async status() {
     const query = {
       query: "SELECT TOP 100 * FROM c WHERE c.documentType = @type ORDER BY c.updated DESC",
@@ -203,4 +283,22 @@ function isConflict(error) {
 
 function isNotFound(error) {
   return error?.code === 404 || error?.statusCode === 404;
+}
+
+function validateTargetProvider(provider) {
+  if (!["easyFile", "dynamics365", "businessCentral", "businessCentralCustomer"].includes(provider)) {
+    throw badRequest("Unsupported mapping target");
+  }
+}
+
+function badRequest(message) {
+  const error = new Error(message);
+  error.statusCode = 400;
+  return error;
+}
+
+function notFound(message) {
+  const error = new Error(message);
+  error.statusCode = 404;
+  return error;
 }
