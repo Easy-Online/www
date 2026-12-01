@@ -86,12 +86,13 @@
   function renderMapping(link) {
     const source = link.source || {};
     const targets = link.targets || {};
+    const type = String(source.entityType || "").toLowerCase();
     const targetText = [
       targetLabel("EasyFile", targets.easyFile),
       targetLabel("D365", targets.dynamics365),
-      targetLabel("BC", targets.businessCentral)
+      targetLabel(type === "customer" ? "BC customer" : "BC", type === "customer" ? targets.businessCentralCustomer : targets.businessCentral)
     ].join("<br>");
-    const resolved = Boolean(targets.easyFile && targets.dynamics365 && targets.businessCentral);
+    const resolved = isMappingResolved(link);
     return '<tr>' +
       '<td><strong>' + esc(source.entityType || "entity") + '</strong><br><span class="text-xs text-gray-500">' + esc(source.tenant || "") + '</span></td>' +
       '<td class="font-mono text-xs">' + esc(shortId(source.id || "")) + '</td>' +
@@ -163,6 +164,15 @@
     } catch (error) {
       setStatus(error.message, "status-error");
     }
+  }
+
+  function isMappingResolved(link) {
+    const targets = link?.targets || {};
+    const type = String(link?.source?.entityType || "").toLowerCase();
+    if (type === "customer") return Boolean(targets.easyFile && targets.dynamics365 && targets.businessCentralCustomer);
+    if (type === "order") return Boolean(targets.easyFile && targets.businessCentral);
+    if (type === "product") return Boolean(targets.easyFile && targets.businessCentral);
+    return Boolean(targets.easyFile);
   }
 
   function targetLabel(label, target) {
