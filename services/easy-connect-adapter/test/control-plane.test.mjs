@@ -127,3 +127,59 @@ test("operator token can perform protected operational reads without exposing se
   const response = await app(request("/sync/status", { token:"operator-key" }));
   assert.equal(response.status, 200);
 });
+
+test("customer reconciliation resolves only after required EasyFile, Dataverse and BC customer mappings", async () => {
+  const store = new EventStore();
+  await store.addEvent(event(), "wh-resolve");
+  let snapshot = await store.controlPlaneSnapshot();
+  const mapping = snapshot.mappings[0];
+
+  await store.updateEntityLinkTarget({ id:mapping.id, provider:"easyFile", target:{ id:"projection-1" } });
+  await store.updateEntityLinkTarget({ id:mapping.id, provider:"dynamics365", target:{ id:"d365-1" } });
+  snapshot = await store.controlPlaneSnapshot();
+  assert.equal(snapshot.counts.unresolved, 1);
+
+  await store.updateEntityLinkTarget({ id:mapping.id, provider:"businessCentralCustomer", target:{ id:"bc-customer-1", number:"C10000" } });
+  snapshot = await store.controlPlaneSnapshot();
+  assert.equal(snapshot.counts.unresolved, 0);
+});
+
+test("approved mapping metadata survives a subsequent Shopify event merge", async () => {
+  const store = new EventStore();
+  await store.addEvent(event(), "wh-first");
+  let snapshot = await store.controlPlaneSnapshot();
+  const mapping = snapshot.mappings[0];
+
+  await store.updateEntityLinkTarget({
+    id:mapping.id,
+    provider:"dynamics365",
+    target:{ id:"d365-approved" },
+    approvedBy:"operator"
+  });
+
+  const update = { ...event(), webhookId:"wh-second", eventId:"evt-second", updated:"2026-12-01T13:00:00.000Z" };
+  await store.addEvent(update, "wh-second");
+
+  snapshot = await store.controlPlaneSnapshot();
+  const merged = snapshot.mappings[0];
+  assert.equal(merged.targets.dynamics365.id, "d365-approved");
+  assert.equal(merged.approvals.dynamics365.status, "approved");
+  assert.equal(merged.approvals.dynamics365.approvedBy, "operator");
+});
+
+test("successful events cannot be replayed from the operator retry endpoint", async () => {
+  const store = new EventStore();
+  await store.addEvent(event(), "wh-success");
+  await store.transaction(state => {
+    state.events[0].status = "success";
+    return state;
+  });
+  const snapshot = await store.controlPlaneSnapshot();
+  const app = createApp({ config:config(), store });
+  const response = await app(request("/control-plane/retry", {
+    method:"POST",
+    token:"operator-key",
+    body:{ id:snapshot.mappings[0] ? (await store.read()).events[0].id : "", partitionKey:"" }
+  }));
+  assert.equal(response.status, 409);
+});
