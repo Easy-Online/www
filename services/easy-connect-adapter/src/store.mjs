@@ -103,6 +103,9 @@ export class EventStore {
     await this.transaction(current => {
       const index = (current.events || []).findIndex(item => item.id === id);
       if (index < 0) throw notFound("Event not found");
+      if (!["failed", "retrying", "dead-lettered"].includes(current.events[index].status)) {
+        throw conflict("Only failed, retrying or dead-lettered events can be retried");
+      }
       current.events[index] = {
         ...current.events[index],
         status: "pending",
@@ -164,5 +167,20 @@ function validateTargetProvider(provider) {
 function notFound(message) {
   const error = new Error(message);
   error.statusCode = 404;
+  return error;
+}
+
+function isMappingResolved(link) {
+  const targets = link?.targets || {};
+  const type = String(link?.source?.entityType || "").toLowerCase();
+  if (type === "customer") return Boolean(targets.easyFile && targets.dynamics365 && targets.businessCentralCustomer);
+  if (type === "order") return Boolean(targets.easyFile && targets.businessCentral);
+  if (type === "product") return Boolean(targets.easyFile && targets.businessCentral);
+  return Boolean(targets.easyFile);
+}
+
+function conflict(message) {
+  const error = new Error(message);
+  error.statusCode = 409;
   return error;
 }
