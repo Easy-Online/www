@@ -69,3 +69,15 @@ A real Azure plan requires authenticated Azure context and environment-specific 
 ## Current application boundary
 
 The existing adapter currently validates Shopify webhooks and provider connectivity. The Service Bus and Cosmos resources are provisioned as the next durable persistence layer; wiring the runtime to those resources is the subsequent application change.
+
+
+## Orchestration worker topology
+
+When `deploy_container_app=true`, Terraform defines two independent Container Apps from the same immutable image:
+
+1. **Adapter** — external HTTPS ingress for signed Shopify webhook intake.
+2. **Worker** — no ingress; consumes the Service Bus queue and writes projections/mapping state to Cosmos DB.
+
+Both apps use the same user-assigned managed identity. The worker has Service Bus receiver and Cosmos DB data access but no public endpoint.
+
+Provider mutation switches default to false. Terraform also blocks enabling Dataverse writes without the configured entity set and alternate-key column, and blocks Business Central writes without a company ID.
