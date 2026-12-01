@@ -22,7 +22,14 @@ export default defineConfig({
     {
       name: 'iphone-webkit-docx',
       testMatch: ['**/enterprise-docx-offline.spec.mjs', '**/navigation-mobile.spec.mjs'],
-      use: { ...devices['iPhone 13'] }
+      use: {
+        ...devices['iPhone 13'],
+        // The production origin retains strict certificate checks.
+        // Local CI uses a one-day, self-signed loopback certificate because
+        // CSP upgrade-insecure-requests requires HTTPS for every subresource.
+        baseURL: process.env.EASYFILE_TEST_BASE_URL || 'https://127.0.0.1:8766',
+        ignoreHTTPSErrors: !process.env.EASYFILE_TEST_BASE_URL
+      }
     }
   ]
 });
