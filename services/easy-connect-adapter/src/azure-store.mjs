@@ -271,19 +271,26 @@ export class AzureEventStore {
     }
     const key = String(event.webhookId || event.eventId || event.sourceId || event.id);
     const retryMessageId = ("retry:" + key + ":" + Date.now()).slice(0, 128);
-    await this.dispatch(event, key, { messageId: retryMessageId });
+    const retryRequestedAt = new Date().toISOString();
     const updated = {
       ...event,
       status: "pending",
       error: null,
       processing: {
         ...(event.processing || {}),
-        retryRequestedAt: new Date().toISOString(),
-        queued: true
+        retryRequestedAt,
+        queued: true,
+        retryMessageId
       },
-      updated: new Date().toISOString()
+      updated: retryRequestedAt
     };
     await this.container.items.upsert(updated);
+    try {
+      await this.dispatch(updated, key, { messageId: retryMessageId });
+    } catch (error) {
+      await this.markFailed(updated, error);
+      throw error;
+    }
     return { queued: true, event: updated };
   }
 
