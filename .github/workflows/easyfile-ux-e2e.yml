@@ -26,8 +26,8 @@ jobs:
       - name: Install UX dependencies
         run: npm ci --prefix tests/ux --no-audit --no-fund
 
-      - name: Install Chromium
-        run: cd tests/ux && npx playwright install --with-deps chromium
+      - name: Install Chromium and WebKit
+        run: cd tests/ux && npx playwright install --with-deps chromium webkit
 
       - name: Launch local site
         run: |
