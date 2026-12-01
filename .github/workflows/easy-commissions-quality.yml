@@ -1,0 +1,38 @@
+name: Easy Commissions quality
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "easy-commissions.html"
+      - "easy-agent.html"
+      - "easy-agent-integrations.html"
+      - "scripts/sync-nav.js"
+      - "assets/js/easyfile-commissions-engine.js"
+      - "assets/js/easyfile-sales-ops-integration.js"
+      - "scripts/test-easy-commissions-quality.js"
+      - ".github/workflows/easy-commissions-quality.yml"
+  pull_request:
+    paths:
+      - "easy-commissions.html"
+      - "easy-agent.html"
+      - "easy-agent-integrations.html"
+      - "scripts/sync-nav.js"
+      - "assets/js/easyfile-commissions-engine.js"
+      - "assets/js/easyfile-sales-ops-integration.js"
+      - "scripts/test-easy-commissions-quality.js"
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Run Easy Commissions regression checks
+        run: node scripts/test-easy-commissions-quality.js
