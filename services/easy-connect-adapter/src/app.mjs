@@ -1,4 +1,4 @@
-import { corsHeaders, verifyShopifyHmac } from "./security.mjs";
+import { corsHeaders, verifyApiKey, verifyShopifyHmac } from "./security.mjs";
 import { shopifyHealth, d365Health, businessCentralHealth } from "./providers.mjs";
 import { normaliseShopifyEvent } from "./normalise.mjs";
 
