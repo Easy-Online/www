@@ -104,3 +104,20 @@ Business Central writes require:
 - an existing Business Central customer mapping on the Easy Connect entity link.
 
 An order is never created in Business Central by guessing a customer.
+
+
+## Operator control plane
+
+The adapter exposes a separate operator surface:
+
+- `GET /control-plane` — reconciliation snapshot with mappings, projections and processing exceptions.
+- `POST /control-plane/mappings` — approve, correct or clear a target mapping.
+- `POST /control-plane/retry` — retry only failed, retrying or dead-lettered events.
+
+Operator endpoints require `EASY_CONNECT_OPERATOR_TOKEN`. The long-lived service API key is not accepted for control-plane access.
+
+The Easy Connect browser UI keeps the operator token in memory only. It is not stored in localStorage and is omitted from exported configuration.
+
+Mapping approval changes reconciliation state only. It does **not** enable Dataverse or Business Central writes; those remain controlled independently by the worker write switches.
+
+Manual retries use a distinct Service Bus `messageId` so an operator-approved replay is not suppressed by the queue's duplicate-detection window. The original event correlation ID is retained for traceability.
