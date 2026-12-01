@@ -30,7 +30,9 @@ export async function orchestrateEvent(event, { repository, config, fetchImpl = 
   if (d365Plan) {
     const result = await executeDataverseCustomerPlan(d365Plan, config, fetchImpl);
     downstream.push(result);
-    if (result.executed && result.id) {
+    const operatorApproved = entityLink.approvals?.dynamics365?.status === "approved" &&
+      Boolean(entityLink.targets?.dynamics365?.id);
+    if (result.executed && result.id && !operatorApproved) {
       entityLink.targets.dynamics365 = { id: result.id };
       entityLink.updatedAt = new Date().toISOString();
       await repository.saveEntityLink(entityLink);
