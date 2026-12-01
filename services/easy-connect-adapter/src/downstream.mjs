@@ -3,13 +3,35 @@ import { microsoftToken } from "./providers.mjs";
 export function buildDataverseCustomerPlan(event, entityLink, config) {
   if (event.entity !== "Customer") return null;
   const entitySet = String(config.worker.d365CustomerEntitySet || "").trim();
-  const keyColumn = String(config.worker.d365ExternalKeyColumn || "").trim();
-  if (!entitySet || !keyColumn) {
+  if (!entitySet) {
     return {
       provider: "d365",
       action: "upsert-customer",
       enabled: false,
-      blockedReason: "Dataverse entity set and alternate key column are not configured"
+      blockedReason: "Dataverse entity set is not configured"
+    };
+  }
+
+  const approvedTarget = entityLink.approvals?.dynamics365?.status === "approved"
+    ? entityLink.targets?.dynamics365?.id
+    : null;
+  const recordId = approvedTarget ? dataverseGuidFromValue(approvedTarget) : "";
+  if (approvedTarget && !recordId) {
+    return {
+      provider: "d365",
+      action: "update-approved-customer",
+      enabled: false,
+      blockedReason: "Approved Dynamics 365 target must contain a valid Dataverse GUID"
+    };
+  }
+
+  const keyColumn = String(config.worker.d365ExternalKeyColumn || "").trim();
+  if (!recordId && !keyColumn) {
+    return {
+      provider: "d365",
+      action: "upsert-customer",
+      enabled: false,
+      blockedReason: "Dataverse alternate key column is not configured"
     };
   }
 
@@ -25,11 +47,13 @@ export function buildDataverseCustomerPlan(event, entityLink, config) {
 
   return {
     provider: "d365",
-    action: "upsert-customer",
+    action: recordId ? "update-approved-customer" : "upsert-customer",
     enabled: Boolean(config.worker.enableD365Writes),
-    key: sourceKey,
+    targetMode: recordId ? "record-id" : "alternate-key",
+    recordId: recordId || undefined,
+    key: recordId ? undefined : sourceKey,
     entitySet,
-    keyColumn,
+    keyColumn: recordId ? undefined : keyColumn,
     body
   };
 }
