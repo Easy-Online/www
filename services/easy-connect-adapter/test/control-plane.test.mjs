@@ -183,3 +183,26 @@ test("successful events cannot be replayed from the operator retry endpoint", as
   }));
   assert.equal(response.status, 409);
 });
+
+
+test("rejected local operator transaction does not poison later writes", async () => {
+  const store = new EventStore();
+  await assert.rejects(
+    () => store.retryEvent({ id:"missing-event" }),
+    /Event not found/
+  );
+
+  await store.addEvent(event(), "wh-after-rejection");
+  let snapshot = await store.controlPlaneSnapshot();
+  assert.equal(snapshot.counts.mappings, 1);
+
+  const mapping = snapshot.mappings[0];
+  await store.updateEntityLinkTarget({
+    id:mapping.id,
+    provider:"easyFile",
+    target:{ id:"projection-after-rejection" }
+  });
+
+  snapshot = await store.controlPlaneSnapshot();
+  assert.equal(snapshot.mappings[0].targets.easyFile.id, "projection-after-rejection");
+});
