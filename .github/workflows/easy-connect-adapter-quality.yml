@@ -29,3 +29,6 @@ jobs:
       - name: Test
         working-directory: services/easy-connect-adapter
         run: npm run test:ci
+
+      - name: Build production container
+        run: docker build --pull --tag easy-connect-adapter:ci services/easy-connect-adapter
