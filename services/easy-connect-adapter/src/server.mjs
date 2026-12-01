@@ -1,10 +1,10 @@
 import { createServer } from "node:http";
 import { loadConfig } from "./config.mjs";
-import { EventStore } from "./store.mjs";
+import { createEventStore } from "./store-factory.mjs";
 import { createApp } from "./app.mjs";
 
 const config = loadConfig();
-const store = new EventStore(config.storeFile);
+const store = createEventStore(config);
 const app = createApp({ config, store });
 
 const server = createServer(async (req, res) => {
@@ -26,6 +26,16 @@ const server = createServer(async (req, res) => {
   const output = Buffer.from(await result.arrayBuffer());
   res.end(output);
 });
+
+async function shutdown(signal) {
+  console.log(`Received ${signal}; shutting down Easy Connect adapter.`);
+  server.close(async () => {
+    try { await store.close?.(); }
+    finally { process.exit(0); }
+  });
+}
+process.once("SIGTERM", () => shutdown("SIGTERM"));
+process.once("SIGINT", () => shutdown("SIGINT"));
 
 server.listen(config.port, () => {
   console.log(`Easy Connect adapter listening on http://localhost:${config.port}${config.basePath}`);

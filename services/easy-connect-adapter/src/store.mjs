@@ -1,7 +1,8 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
+import { buildEntityLinkCandidate, mergeEntityLink } from "./entity-links.mjs";
 
-const EMPTY = { events: [], processedIds: [], updatedAt: null };
+const EMPTY = { events: [], entityLinks: [], processedIds: [], updatedAt: null };
 
 export class EventStore {
   constructor(file = "") {
@@ -46,6 +47,16 @@ export class EventStore {
         return current;
       }
       current.events.unshift(event);
+      const candidate = buildEntityLinkCandidate(event);
+      if (candidate) {
+        current.entityLinks ||= [];
+        const index = current.entityLinks.findIndex(link => link.id === candidate.id);
+        const existing = index >= 0 ? current.entityLinks[index] : null;
+        const merged = mergeEntityLink(existing, candidate);
+        if (index >= 0) current.entityLinks[index] = merged;
+        else current.entityLinks.unshift(merged);
+        current.entityLinks = current.entityLinks.slice(0, 1000);
+      }
       current.events = current.events.slice(0, 500);
       if (dedupeId) {
         current.processedIds.unshift(dedupeId);

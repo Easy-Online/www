@@ -6,6 +6,14 @@ export function loadConfig(env = process.env) {
     allowedOrigins: csv(env.EASY_CONNECT_ALLOWED_ORIGINS),
     storeFile: env.EASY_CONNECT_STORE_FILE || "",
     apiKey: env.EASY_CONNECT_API_KEY || "",
+    azure: {
+      clientId: env.AZURE_CLIENT_ID || "",
+      serviceBusNamespace: normalizeServiceBusNamespace(env.AZURE_SERVICEBUS_NAMESPACE || ""),
+      serviceBusQueue: env.AZURE_SERVICEBUS_QUEUE || "",
+      cosmosEndpoint: trimSlash(env.AZURE_COSMOS_ENDPOINT || ""),
+      cosmosDatabase: env.AZURE_COSMOS_DATABASE || "",
+      cosmosContainer: env.AZURE_COSMOS_CONTAINER || ""
+    },
     shopify: {
       apiVersion: env.SHOPIFY_API_VERSION || "2026-10",
       shopDomain: normalizeShopDomain(env.SHOPIFY_SHOP_DOMAIN || ""),
@@ -30,6 +38,11 @@ function trimSlash(value) { return String(value || "").trim().replace(/\/+$/, ""
 function normalizePath(value) {
   const path = "/" + String(value || "").trim().replace(/^\/+|\/+$/g, "");
   return path === "/" ? "" : path;
+}
+function normalizeServiceBusNamespace(value) {
+  const raw = String(value || "").trim().toLowerCase();
+  if (!raw) return "";
+  return raw.endsWith(".servicebus.windows.net") ? raw : raw + ".servicebus.windows.net";
 }
 function normalizeShopDomain(value) {
   return String(value || "").trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/+$/, "");
