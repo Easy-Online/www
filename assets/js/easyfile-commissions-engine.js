@@ -81,7 +81,7 @@ function paymentFileRows(payoutIds=[]){
   for(const p of selected){
     for(const item of (p.items||[])){
       const row=rows.find(x=>x.id===item.commissionId),tax=row?taxBreakdown(row):null;
-      out.push({payoutId:p.id,paymentReference:p.paymentReference||p.reference,agentId:item.agentId,agentName:row?.agentName||item.agentId,amount:num(item.amount),currency:p.currency||"ZAR,bankReference":p.paymentReference||p.reference,periodId:row?.periodId||"",vat:tax?.vat||0,withholding:tax?.withholding||0});
+      out.push({payoutId:p.id,paymentReference:p.paymentReference||p.reference,agentId:item.agentId,agentName:row?.agentName||item.agentId,amount:num(item.amount),currency:p.currency||"ZAR",bankReference:p.paymentReference||p.reference,periodId:row?.periodId||"",vat:tax?.vat||0,withholding:tax?.withholding||0});
     }
   }
   return out;
