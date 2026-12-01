@@ -24,3 +24,11 @@ tags = {
   owner       = "EasyFile"
   cost-centre = "integration"
 }
+
+# Worker writes are intentionally disabled until downstream mappings are approved.
+worker_concurrency      = 4
+worker_max_deliveries   = 5
+enable_d365_writes      = false
+enable_bc_writes        = false
+d365_customer_entity_set = ""
+d365_external_key_column = ""
