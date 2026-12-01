@@ -14,6 +14,14 @@ export function createApp({ config, store, fetchImpl = fetch }) {
     if (path === null) return response(404, { error: "not_found" }, cors);
 
     try {
+      const protectedRoute = path === "/health" || path === "/sync" || path === "/sync/status";
+      if (protectedRoute) {
+        const auth = verifyApiKey(request, config.apiKey);
+        if (!auth.ok) {
+          const status = auth.reason === "auth_not_configured" ? 503 : 401;
+          return response(status, { error: auth.reason }, cors);
+        }
+      }
       if (request.method === "GET" && path === "/health") {
         return await handleHealth(url.searchParams.get("provider"), config, fetchImpl, cors);
       }
