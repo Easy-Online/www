@@ -128,3 +128,28 @@ test("failed Service Bus dispatch is recoverable on Shopify redelivery", async (
   assert.equal(status.counts.failed, 0);
   assert.equal(status.counts.pending, 1);
 });
+
+
+test("operator retry uses a distinct Service Bus message ID to bypass duplicate detection", async () => {
+  const container = new FakeContainer();
+  const sender = new FakeSender();
+  const store = new AzureEventStore({ container, sender });
+
+  await store.addEvent(orderEvent(), "wh-manual-retry");
+  const original = sender.messages[0];
+  const eventDocument = [...container.docs.values()].find(doc => doc.documentType === "event");
+  eventDocument.status = "dead-lettered";
+  container.docs.set(container.key(eventDocument.id, eventDocument.partitionKey), structuredClone(eventDocument));
+
+  const result = await store.retryEvent({
+    id:eventDocument.id,
+    partitionKey:eventDocument.partitionKey
+  });
+
+  assert.equal(result.queued, true);
+  assert.equal(sender.messages.length, 2);
+  assert.notEqual(sender.messages[1].messageId, original.messageId);
+  assert.match(sender.messages[1].messageId, /^retry:/);
+  assert.equal(sender.messages[1].correlationId, eventDocument.eventId);
+  assert.equal(result.event.status, "pending");
+});
