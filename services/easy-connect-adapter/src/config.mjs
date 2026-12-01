@@ -6,6 +6,7 @@ export function loadConfig(env = process.env) {
     allowedOrigins: csv(env.EASY_CONNECT_ALLOWED_ORIGINS),
     storeFile: env.EASY_CONNECT_STORE_FILE || "",
     apiKey: env.EASY_CONNECT_API_KEY || "",
+    operatorToken: env.EASY_CONNECT_OPERATOR_TOKEN || "",
     azure: {
       clientId: env.AZURE_CLIENT_ID || "",
       serviceBusNamespace: normalizeServiceBusNamespace(env.AZURE_SERVICEBUS_NAMESPACE || ""),
