@@ -22,7 +22,7 @@ export class EventStore {
   }
 
   async transaction(mutator) {
-    this.writeChain = this.writeChain.then(async () => {
+    const operation = this.writeChain.catch(() => undefined).then(async () => {
       const state = await this.read();
       const next = await mutator(state) || state;
       next.updatedAt = new Date().toISOString();
@@ -34,7 +34,8 @@ export class EventStore {
       }
       return structuredClone(next);
     });
-    return this.writeChain;
+    this.writeChain = operation.then(() => undefined, () => undefined);
+    return operation;
   }
 
   async addEvent(event, dedupeId) {
