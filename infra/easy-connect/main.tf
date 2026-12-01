@@ -355,3 +355,149 @@ resource "azurerm_container_app" "adapter" {
     azurerm_cosmosdb_sql_role_assignment.adapter_data_contributor
   ]
 }
+
+
+resource "azurerm_container_app" "worker" {
+  count                        = var.deploy_container_app ? 1 : 0
+  name                         = "ca-${local.base_name}-worker"
+  container_app_environment_id = azurerm_container_app_environment.main.id
+  resource_group_name          = azurerm_resource_group.main.name
+  revision_mode                = "Single"
+  tags                         = local.common_tags
+
+  identity {
+    type         = "UserAssigned"
+    identity_ids = [azurerm_user_assigned_identity.adapter.id]
+  }
+
+  registry {
+    server   = azurerm_container_registry.main.login_server
+    identity = azurerm_user_assigned_identity.adapter.id
+  }
+
+  secret {
+    name                = "microsoft-tenant-id"
+    key_vault_secret_id = local.key_vault_secret_uris.microsoft_tenant_id
+    identity            = azurerm_user_assigned_identity.adapter.id
+  }
+
+  secret {
+    name                = "microsoft-client-id"
+    key_vault_secret_id = local.key_vault_secret_uris.microsoft_client_id
+    identity            = azurerm_user_assigned_identity.adapter.id
+  }
+
+  secret {
+    name                = "microsoft-client-secret"
+    key_vault_secret_id = local.key_vault_secret_uris.microsoft_client_secret
+    identity            = azurerm_user_assigned_identity.adapter.id
+  }
+
+  template {
+    min_replicas = 1
+    max_replicas = 3
+
+    container {
+      name    = "easy-connect-worker"
+      image   = var.container_image
+      command = ["node", "src/worker.mjs"]
+      cpu     = 0.5
+      memory  = "1Gi"
+
+      env {
+        name  = "AZURE_SERVICEBUS_NAMESPACE"
+        value = azurerm_servicebus_namespace.main.name
+      }
+      env {
+        name  = "AZURE_SERVICEBUS_QUEUE"
+        value = azurerm_servicebus_queue.events.name
+      }
+      env {
+        name  = "AZURE_COSMOS_ENDPOINT"
+        value = azurerm_cosmosdb_account.main.endpoint
+      }
+      env {
+        name  = "AZURE_COSMOS_DATABASE"
+        value = azurerm_cosmosdb_sql_database.main.name
+      }
+      env {
+        name  = "AZURE_COSMOS_CONTAINER"
+        value = azurerm_cosmosdb_sql_container.events.name
+      }
+      env {
+        name  = "AZURE_CLIENT_ID"
+        value = azurerm_user_assigned_identity.adapter.client_id
+      }
+      env {
+        name  = "EASY_CONNECT_WORKER_CONCURRENCY"
+        value = tostring(var.worker_concurrency)
+      }
+      env {
+        name  = "EASY_CONNECT_WORKER_MAX_DELIVERIES"
+        value = tostring(var.worker_max_deliveries)
+      }
+      env {
+        name  = "EASY_CONNECT_ENABLE_D365_WRITES"
+        value = tostring(var.enable_d365_writes)
+      }
+      env {
+        name  = "EASY_CONNECT_ENABLE_BC_WRITES"
+        value = tostring(var.enable_bc_writes)
+      }
+      env {
+        name  = "D365_CUSTOMER_ENTITY_SET"
+        value = var.d365_customer_entity_set
+      }
+      env {
+        name  = "D365_EXTERNAL_KEY_COLUMN"
+        value = var.d365_external_key_column
+      }
+      env {
+        name        = "MICROSOFT_TENANT_ID"
+        secret_name = "microsoft-tenant-id"
+      }
+      env {
+        name        = "MICROSOFT_CLIENT_ID"
+        secret_name = "microsoft-client-id"
+      }
+      env {
+        name        = "MICROSOFT_CLIENT_SECRET"
+        secret_name = "microsoft-client-secret"
+      }
+      env {
+        name  = "D365_ENVIRONMENT_URL"
+        value = var.d365_environment_url
+      }
+      env {
+        name  = "BC_ENVIRONMENT"
+        value = var.bc_environment
+      }
+      env {
+        name  = "BC_COMPANY_ID"
+        value = var.bc_company_id
+      }
+    }
+  }
+
+  lifecycle {
+    precondition {
+      condition     = trimspace(var.container_image) != ""
+      error_message = "container_image must be set when deploy_container_app=true."
+    }
+    precondition {
+      condition     = !var.enable_d365_writes || (trimspace(var.d365_customer_entity_set) != "" && trimspace(var.d365_external_key_column) != "")
+      error_message = "Dataverse writes require d365_customer_entity_set and d365_external_key_column."
+    }
+    precondition {
+      condition     = !var.enable_bc_writes || trimspace(var.bc_company_id) != ""
+      error_message = "Business Central writes require bc_company_id."
+    }
+  }
+
+  depends_on = [
+    azurerm_role_assignment.acr_pull,
+    azurerm_role_assignment.key_vault_secrets_user,
+    azurerm_role_assignment.servicebus_receiver,
+    azurerm_cosmosdb_sql_role_assignment.adapter_data_contributor
+  ]
+}
