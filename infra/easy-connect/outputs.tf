@@ -33,3 +33,7 @@ output "cosmos_endpoint" {
 output "managed_identity_client_id" {
   value = azurerm_user_assigned_identity.adapter.client_id
 }
+
+output "worker_container_app_name" {
+  value = var.deploy_container_app ? azurerm_container_app.worker[0].name : null
+}
