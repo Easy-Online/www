@@ -1,0 +1,46 @@
+name: Easy Agent integration quality
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "easy-agent.html"
+      - "easy-agent-integrations.html"
+      - "easy-crm.html"
+      - "easy-quote.html"
+      - "easy-sales-order.html"
+      - "easy-invoice.html"
+      - "easy-receipt.html"
+      - "assets/js/easyfile-sales-ops-*.js"
+      - "assets/js/easyfile-agent-integration-bridge.js"
+      - "scripts/test-easy-agent-integrations.js"
+      - "docs/easy-agent-sales-ops-integration.md"
+      - ".github/workflows/easy-agent-integration-quality.yml"
+  pull_request:
+    paths:
+      - "easy-agent.html"
+      - "easy-agent-integrations.html"
+      - "easy-crm.html"
+      - "easy-quote.html"
+      - "easy-sales-order.html"
+      - "easy-invoice.html"
+      - "easy-receipt.html"
+      - "assets/js/easyfile-sales-ops-*.js"
+      - "assets/js/easyfile-agent-integration-bridge.js"
+      - "scripts/test-easy-agent-integrations.js"
+      - "docs/easy-agent-sales-ops-integration.md"
+
+permissions:
+  contents: read
+
+jobs:
+  integration-quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Run Easy Agent integration regression
+        run: node scripts/test-easy-agent-integrations.js
