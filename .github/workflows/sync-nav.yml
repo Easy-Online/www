@@ -156,7 +156,7 @@ jobs:
       - name: Prepare live browser verification
         run: |
           npm ci --prefix tests/ux --no-audit --no-fund
-          cd tests/ux && npx playwright install --with-deps chromium
+          cd tests/ux && npx playwright install --with-deps chromium webkit
 
       - name: Verify every export and user journey on the deployed site
         env:
