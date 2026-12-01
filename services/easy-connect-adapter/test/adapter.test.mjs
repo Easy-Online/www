@@ -11,7 +11,8 @@ function config(overrides = {}) {
     ...loadConfig({
       EASY_CONNECT_BASE_PATH: "/api/easy-connect",
       SHOPIFY_API_VERSION: "2026-10",
-      SHOPIFY_WEBHOOK_SECRET: "secret"
+      SHOPIFY_WEBHOOK_SECRET: "secret",
+      EASY_CONNECT_API_KEY: "test-api-key"
     }),
     ...overrides
   };
@@ -78,16 +79,22 @@ test("Shopify health uses the configured 2026-10 GraphQL endpoint", async () => 
     return new Response(JSON.stringify({ data:{ shop:{ name:"Demo", myshopifyDomain:"example.myshopify.com" } } }), { status:200, headers:{"content-type":"application/json"} });
   };
   const app = createApp({ config: cfg, store: new EventStore(), fetchImpl: fakeFetch });
-  const response = await app(new Request("http://localhost/api/easy-connect/health?provider=shopify"));
+  const response = await app(new Request("http://localhost/api/easy-connect/health?provider=shopify", { headers:{ authorization:"Bearer test-api-key" } }));
   assert.equal(response.status, 200);
   assert.match(called, /\/admin\/api\/2026-10\/graphql\.json$/);
+});
+
+test("protected routes fail closed when credentials are missing", async () => {
+  const app = createApp({ config: config(), store: new EventStore() });
+  const response = await app(new Request("http://localhost/api/easy-connect/sync/status"));
+  assert.equal(response.status, 401);
 });
 
 test("sync status exposes the current queue", async () => {
   const store = new EventStore();
   await store.addEvent({ id:"1", entity:"Order", route:"A", status:"pending", updated:new Date().toISOString() }, "one");
   const app = createApp({ config: config(), store });
-  const response = await app(new Request("http://localhost/api/easy-connect/sync/status"));
+  const response = await app(new Request("http://localhost/api/easy-connect/sync/status", { headers:{ "x-easy-connect-key":"test-api-key" } }));
   const json = await response.json();
   assert.equal(response.status, 200);
   assert.equal(json.counts.pending, 1);
