@@ -147,10 +147,7 @@ export class AzureEventStore {
       this.queryDocuments("entity-link", 200, "updatedAt"),
       this.queryDocuments("easyfile-projection", 200, "updatedAt")
     ]);
-    const unresolved = mappings.filter(link => {
-      const targets = link.targets || {};
-      return !targets.easyFile || !targets.dynamics365 || !targets.businessCentral;
-    });
+    const unresolved = mappings.filter(link => !isMappingResolved(link));
     return {
       backend: "azure",
       generatedAt: new Date().toISOString(),
@@ -204,6 +201,9 @@ export class AzureEventStore {
     if (!id || !partitionKey) throw badRequest("id and partitionKey are required");
     const event = await this.readItem(id, partitionKey);
     if (!event || event.documentType !== "event") throw notFound("Event not found");
+    if (!["failed", "retrying", "dead-lettered"].includes(event.status)) {
+      throw conflict("Only failed, retrying or dead-lettered events can be retried");
+    }
     const key = String(event.webhookId || event.eventId || event.sourceId || event.id);
     await this.dispatch(event, key);
     const updated = {
@@ -300,5 +300,20 @@ function badRequest(message) {
 function notFound(message) {
   const error = new Error(message);
   error.statusCode = 404;
+  return error;
+}
+
+function isMappingResolved(link) {
+  const targets = link?.targets || {};
+  const type = String(link?.source?.entityType || "").toLowerCase();
+  if (type === "customer") return Boolean(targets.easyFile && targets.dynamics365 && targets.businessCentralCustomer);
+  if (type === "order") return Boolean(targets.easyFile && targets.businessCentral);
+  if (type === "product") return Boolean(targets.easyFile && targets.businessCentral);
+  return Boolean(targets.easyFile);
+}
+
+function conflict(message) {
+  const error = new Error(message);
+  error.statusCode = 409;
   return error;
 }
