@@ -17,12 +17,26 @@ const subscription = runtime.receiver.subscribe({
         deliveryCount >= config.worker.maxDeliveryCountBeforeDeadLetter;
 
       if (shouldDeadLetter) {
+        if (message.body && typeof message.body === "object") {
+          await runtime.repository.updateEventStatus(message.body, "dead-lettered", {
+            reason: error?.permanent ? "PermanentProcessingError" : "RetryLimitReached",
+            message: String(error?.message || "Easy Connect worker failure").slice(0, 500),
+            deliveryCount
+          });
+        }
         await runtime.receiver.deadLetterMessage(message, {
           deadLetterReason: error?.permanent ? "PermanentProcessingError" : "RetryLimitReached",
           deadLetterErrorDescription: String(error?.message || "Easy Connect worker failure").slice(0, 1024)
         });
         console.error("Dead-lettered Easy Connect message:", error);
       } else {
+        if (message.body && typeof message.body === "object") {
+          await runtime.repository.updateEventStatus(message.body, "retrying", {
+            reason: "RetryableProcessingError",
+            message: String(error?.message || "Easy Connect worker failure").slice(0, 500),
+            deliveryCount
+          });
+        }
         await runtime.receiver.abandonMessage(message);
         console.error("Abandoned Easy Connect message for retry:", error);
       }
