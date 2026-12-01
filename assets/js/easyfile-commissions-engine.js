@@ -7,7 +7,11 @@ const KEYS=Object.freeze({
   adjustments:"easyfile.commissions.adjustments.v1",
   audit:"easyfile.commissions.audit.v1",
   disputes:"easyfile.commissions.disputes.v1",
-  recurring:"easyfile.commissions.recurring.v1"
+  recurring:"easyfile.commissions.recurring.v1",
+  approvalPolicies:"easyfile.commissions.approvalPolicies.v1",
+  periods:"easyfile.commissions.periods.v1",
+  evidence:"easyfile.commissions.evidence.v1",
+  taxProfiles:"easyfile.commissions.taxProfiles.v1"
 });
 function load(key,fallback=[]){try{const v=JSON.parse(localStorage.getItem(key));return v??fallback}catch{return fallback}}
 function save(key,value){localStorage.setItem(key,JSON.stringify(value));return value}
@@ -22,6 +26,77 @@ function payouts(){return load(KEYS.payouts,[])}
 function adjustments(){return load(KEYS.adjustments,[])}
 function disputes(){return load(KEYS.disputes,[])}
 function recurring(){return load(KEYS.recurring,[])}
+function approvalPolicies(){return load(KEYS.approvalPolicies,[])}
+function periods(){return load(KEYS.periods,[])}
+function evidence(){return load(KEYS.evidence,[])}
+function taxProfiles(){return load(KEYS.taxProfiles,[])}
+
+function defaultApprovalPolicy(){
+  return {id:"APPROVAL-DEFAULT",name:"Standard two-stage approval",active:true,managerLimit:25000,financeRequiredAbove:0,requireSeparateApprovers:true,createdAt:now(),updatedAt:now()};
+}
+function ensureDefaultApprovalPolicy(){const rows=approvalPolicies();if(rows.length)return rows;save(KEYS.approvalPolicies,[defaultApprovalPolicy()]);audit("approvalPolicy.seeded",{policyId:"APPROVAL-DEFAULT"});return approvalPolicies()}
+function saveApprovalPolicy(policy={}){
+  const rows=approvalPolicies(),id=text(policy.id)||uid("APR"),i=rows.findIndex(x=>x.id===id);
+  const rec={id,name:text(policy.name)||"Approval Policy",active:policy.active!==false,managerLimit:num(policy.managerLimit),financeRequiredAbove:num(policy.financeRequiredAbove),requireSeparateApprovers:policy.requireSeparateApprovers!==false,createdAt:i>=0?rows[i].createdAt:now(),updatedAt:now()};
+  if(i>=0)rows[i]=rec;else rows.push(rec);save(KEYS.approvalPolicies,rows);audit("approvalPolicy.saved",{policyId:id});return rec;
+}
+function activeApprovalPolicy(){const rows=ensureDefaultApprovalPolicy();return rows.find(x=>x.active)||rows[0]||defaultApprovalPolicy()}
+function approvalRequirement(row){
+  const p=activeApprovalPolicy(),amount=num(row.net);
+  const needsFinance=amount>num(p.managerLimit)||amount>=num(p.financeRequiredAbove);
+  return {policyId:p.id,manager:true,finance:needsFinance,separate:p.requireSeparateApprovers};
+}
+function approveCommission(id,{role="manager",approverId="local-user",note=""}={}){
+  const rows=ledger(),row=rows.find(x=>x.id===id);if(!row)return null;
+  if(row.periodId&&isPeriodLocked(row.periodId))return {error:"period_locked",row};
+  const req=approvalRequirement(row);
+  row.approvals=Array.isArray(row.approvals)?row.approvals:[];
+  if(req.separate&&row.approvals.some(a=>a.approverId===approverId&&a.role!==role))return {error:"segregation_of_duties",row};
+  if(!row.approvals.some(a=>a.role===role)){
+    row.approvals.push({role,approverId:text(approverId),note:text(note),approvedAt:now()});
+  }
+  const managerOk=row.approvals.some(a=>a.role==="manager");
+  const financeOk=!req.finance||row.approvals.some(a=>a.role==="finance");
+  row.status=managerOk&&financeOk?"Approved":"Pending Approval";
+  row.updatedAt=now();if(row.status==="Approved")row.approvedAt=now();
+  save(KEYS.ledger,rows);audit("commission.approved",{commissionId:id,role,approverId,rowStatus:row.status,requirement:req});return row;
+}
+function periodIdFor(dateValue){const d=dateValue?new Date(dateValue):new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")}
+function ensurePeriod(id=periodIdFor()){
+  const rows=periods();let row=rows.find(x=>x.id===id);
+  if(!row){row={id,status:"Open",createdAt:now(),lockedAt:null,lockedBy:null};rows.push(row);save(KEYS.periods,rows)}
+  return row;
+}
+function isPeriodLocked(id){return periods().some(x=>x.id===id&&x.status==="Locked")}
+function lockPeriod(id=periodIdFor(),lockedBy="local-user"){
+  const rows=periods();let row=rows.find(x=>x.id===id);if(!row){row={id,status:"Open",createdAt:now()};rows.push(row)}
+  row.status="Locked";row.lockedAt=now();row.lockedBy=text(lockedBy);save(KEYS.periods,rows);audit("period.locked",{periodId:id,lockedBy});return row;
+}
+function unlockPeriod(id=periodIdFor(),unlockedBy="local-user"){
+  const rows=periods(),row=rows.find(x=>x.id===id);if(!row)return null;
+  row.status="Open";row.unlockedAt=now();row.unlockedBy=text(unlockedBy);save(KEYS.periods,rows);audit("period.unlocked",{periodId:id,unlockedBy});return row;
+}
+function reverseCommission(id,{reason="",actorId="local-user"}={}){
+  const rows=ledger(),row=rows.find(x=>x.id===id);if(!row)return null;
+  if(row.periodId&&isPeriodLocked(row.periodId))return {error:"period_locked",row};
+  if(row.status==="Reversed")return row;
+  row.previousStatus=row.status;row.status="Reversed";row.reversedAt=now();row.reversalReason=text(reason)||"Manual reversal";row.reversedBy=text(actorId);row.updatedAt=now();
+  save(KEYS.ledger,rows);audit("commission.reversed",{commissionId:id,reason:row.reversalReason,actorId});return row;
+}
+function addEvidence(commissionId,{name="",type="note",value=""}={}){
+  const item={id:uid("EVD"),commissionId:text(commissionId),name:text(name)||"Evidence",type:text(type),value:text(value),createdAt:now()};
+  const rows=evidence();rows.push(item);save(KEYS.evidence,rows);audit("evidence.added",{evidenceId:item.id,commissionId:item.commissionId});return item;
+}
+function saveTaxProfile(profile={}){
+  const rows=taxProfiles(),agentId=text(profile.agentId),i=rows.findIndex(x=>x.agentId===agentId);
+  const rec={agentId,vatRegistered:!!profile.vatRegistered,vatNumber:text(profile.vatNumber),vatRate:num(profile.vatRate)||15,withholdingRate:num(profile.withholdingRate),taxNote:text(profile.taxNote),updatedAt:now()};
+  if(i>=0)rows[i]=rec;else rows.push(rec);save(KEYS.taxProfiles,rows);audit("taxProfile.saved",{agentId});return rec;
+}
+function taxBreakdown(row){
+  const p=taxProfiles().find(x=>x.agentId===row.agentId)||{vatRegistered:false,vatRate:15,withholdingRate:0};
+  const net=num(row.net),vat=p.vatRegistered?net*num(p.vatRate)/100:0,withholding=net*num(p.withholdingRate)/100;
+  return {commission:net,vat,withholding,payable:net+vat-withholding,profile:p};
+}
 function defaultPlan(){
   return {id:"PLAN-DEFAULT",name:"Standard Sales Commission",active:true,basis:"revenue",type:"percentage",rate:5,tiers:[],currency:"ZAR",qualification:"receipt",createdAt:now(),updatedAt:now()};
 }
@@ -68,7 +143,7 @@ function syncQualified(){
     const plan=effectivePlan(a.agentId);
     const calc=calculate(plan,a,agent);
     if(!row){
-      row={id:uid("COM"),attributionId:a.id,assignmentId:a.assignmentId,agentId:a.agentId,agentName:a.agentName||agent?.name||"",customer:a.customer,opportunity:a.opportunity,sourceAmount:num(a.amount),currency:a.currency||"ZAR",planId:plan.id,planName:plan.name,base:calc.base,rate:calc.rate,gross:calc.gross,status:"Pending Approval",qualifiedAt:a.qualifiedAt||now(),createdAt:now(),updatedAt:now(),splits:[],adjustmentTotal:0,net:calc.gross};
+      row={id:uid("COM"),attributionId:a.id,assignmentId:a.assignmentId,agentId:a.agentId,agentName:a.agentName||agent?.name||"",customer:a.customer,opportunity:a.opportunity,sourceAmount:num(a.amount),currency:a.currency||"ZAR",planId:plan.id,planName:plan.name,base:calc.base,rate:calc.rate,gross:calc.gross,status:"Pending Approval",qualifiedAt:a.qualifiedAt||now(),periodId:periodIdFor(a.qualifiedAt||now()),createdAt:now(),updatedAt:now(),approvals:[],splits:[],adjustmentTotal:0,net:calc.gross};
       rows.push(row);audit("commission.created",{commissionId:row.id,attributionId:a.id,agentId:a.agentId,gross:row.gross});
     }else if(!["Paid","Approved"].includes(row.status)){
       Object.assign(row,{agentName:a.agentName||agent?.name||row.agentName,customer:a.customer,opportunity:a.opportunity,sourceAmount:num(a.amount),currency:a.currency||row.currency,planId:plan.id,planName:plan.name,base:calc.base,rate:calc.rate,gross:calc.gross,net:calc.gross+num(row.adjustmentTotal),updatedAt:now()});
@@ -97,7 +172,7 @@ function setSplits(id,splits=[]){
 function createPayout(ids,reference=""){
   const rows=ledger(),selected=rows.filter(x=>ids.includes(x.id)&&x.status==="Approved");
   if(!selected.length)return null;
-  const payout={id:uid("PAY"),reference:text(reference)||"PAYOUT-"+new Date().toISOString().slice(0,10),createdAt:now(),currency:"ZAR",commissionIds:selected.map(x=>x.id),amount:selected.reduce((s,x)=>s+num(x.net),0),status:"Paid"};
+  const payout={id:uid("PAY"),reference:text(reference)||"PAYOUT-"+new Date().toISOString().slice(0,10),createdAt:now(),currency:"ZAR",commissionIds:selected.map(x=>x.id),amount:selected.reduce((s,x)=>s+taxBreakdown(x).payable,0),status:"Paid",taxIncluded:true};
   const ps=payouts();ps.push(payout);save(KEYS.payouts,ps);
   selected.forEach(x=>{x.status="Paid";x.payoutId=payout.id;x.paidAt=now();x.updatedAt=now()});save(KEYS.ledger,rows);
   audit("payout.created",{payoutId:payout.id,amount:payout.amount,count:selected.length});return payout;
@@ -133,18 +208,18 @@ function generateRecurring(asOf=new Date()){
     if(rows.some(x=>x.recurringId===r.id&&x.recurringPeriod===period))continue;
     const agent=agents.find(a=>String(a.id)===String(r.agentId));
     const gross=num(r.amount)*num(r.rate)/100;
-    const row={id:uid("COM"),recurringId:r.id,recurringPeriod:period,agentId:r.agentId,agentName:agent?.name||r.agentId,customer:r.customer,opportunity:r.description,sourceAmount:num(r.amount),currency:"ZAR",planId:"RECURRING",planName:"Recurring commission",base:num(r.amount),rate:num(r.rate),gross,status:"Pending Approval",qualifiedAt:now(),createdAt:now(),updatedAt:now(),splits:[],adjustmentTotal:0,net:gross};
+    const row={id:uid("COM"),recurringId:r.id,recurringPeriod:period,agentId:r.agentId,agentName:agent?.name||r.agentId,customer:r.customer,opportunity:r.description,sourceAmount:num(r.amount),currency:"ZAR",planId:"RECURRING",planName:"Recurring commission",base:num(r.amount),rate:num(r.rate),gross,status:"Pending Approval",qualifiedAt:now(),periodId:periodIdFor(),createdAt:now(),updatedAt:now(),approvals:[],splits:[],adjustmentTotal:0,net:gross};
     rows.push(row);generated.push(row);r.lastGeneratedAt=now();
   }
   save(KEYS.ledger,rows);save(KEYS.recurring,recurring());if(generated.length)audit("recurring.generated",{count:generated.length,asOf:date.toISOString()});return generated;
 }
 function exportRows(){
-  return ledger().map(r=>({commissionId:r.id,agentId:r.agentId,agentName:r.agentName,customer:r.customer,opportunity:r.opportunity,sourceAmount:r.sourceAmount,rate:r.rate,gross:r.gross,adjustments:r.adjustmentTotal,net:r.net,status:r.status,plan:r.planName,qualifiedAt:r.qualifiedAt,approvedAt:r.approvedAt,paidAt:r.paidAt,payoutId:r.payoutId}));
+  return ledger().map(r=>{const tax=taxBreakdown(r);return {commissionId:r.id,agentId:r.agentId,agentName:r.agentName,customer:r.customer,opportunity:r.opportunity,sourceAmount:r.sourceAmount,rate:r.rate,gross:r.gross,adjustments:r.adjustmentTotal,net:r.net,vat:tax.vat,withholding:tax.withholding,payable:tax.payable,status:r.status,plan:r.planName,periodId:r.periodId,qualifiedAt:r.qualifiedAt,approvedAt:r.approvedAt,paidAt:r.paidAt,payoutId:r.payoutId}});
 }
 
 function summary(){
   const rows=ledger();
   return {count:rows.length,pending:rows.filter(x=>x.status==="Pending Approval").reduce((s,x)=>s+num(x.net),0),approved:rows.filter(x=>x.status==="Approved").reduce((s,x)=>s+num(x.net),0),paid:rows.filter(x=>x.status==="Paid").reduce((s,x)=>s+num(x.net),0),clawedBack:adjustments().filter(x=>x.type==="Clawback").reduce((s,x)=>s+Math.abs(Math.min(0,num(x.amount))),0)};
 }
-global.EasyFileCommissions=Object.freeze({KEYS,load,plans,ledger,payouts,adjustments,disputes,recurring,ensureDefaultPlan,effectivePlan,calculate,splitGross,syncQualified,setStatus,addAdjustment,setSplits,createPayout,savePlan,openDispute,resolveDispute,createRecurring,generateRecurring,exportRows,summary});
+global.EasyFileCommissions=Object.freeze({KEYS,load,plans,ledger,payouts,adjustments,disputes,recurring,approvalPolicies,periods,evidence,taxProfiles,ensureDefaultPlan,ensureDefaultApprovalPolicy,saveApprovalPolicy,activeApprovalPolicy,approvalRequirement,approveCommission,periodIdFor,ensurePeriod,isPeriodLocked,lockPeriod,unlockPeriod,reverseCommission,addEvidence,saveTaxProfile,taxBreakdown,effectivePlan,calculate,splitGross,syncQualified,setStatus,addAdjustment,setSplits,createPayout,savePlan,openDispute,resolveDispute,createRecurring,generateRecurring,exportRows,summary});
 })(window);
