@@ -1,0 +1,72 @@
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
+
+const EMPTY = { events: [], processedIds: [], updatedAt: null };
+
+export class EventStore {
+  constructor(file = "") {
+    this.file = file;
+    this.memory = structuredClone(EMPTY);
+    this.writeChain = Promise.resolve();
+  }
+
+  async read() {
+    if (!this.file) return structuredClone(this.memory);
+    try {
+      return JSON.parse(await readFile(this.file, "utf8"));
+    } catch (error) {
+      if (error.code === "ENOENT") return structuredClone(EMPTY);
+      throw error;
+    }
+  }
+
+  async transaction(mutator) {
+    this.writeChain = this.writeChain.then(async () => {
+      const state = await this.read();
+      const next = await mutator(state) || state;
+      next.updatedAt = new Date().toISOString();
+      if (this.file) {
+        await mkdir(dirname(this.file), { recursive: true });
+        await writeFile(this.file, JSON.stringify(next, null, 2) + "\n", { mode: 0o600 });
+      } else {
+        this.memory = structuredClone(next);
+      }
+      return structuredClone(next);
+    });
+    return this.writeChain;
+  }
+
+  async addEvent(event, dedupeId) {
+    let duplicate = false;
+    const state = await this.transaction(current => {
+      current.events ||= [];
+      current.processedIds ||= [];
+      if (dedupeId && current.processedIds.includes(dedupeId)) {
+        duplicate = true;
+        return current;
+      }
+      current.events.unshift(event);
+      current.events = current.events.slice(0, 500);
+      if (dedupeId) {
+        current.processedIds.unshift(dedupeId);
+        current.processedIds = current.processedIds.slice(0, 2000);
+      }
+      return current;
+    });
+    return { duplicate, state };
+  }
+
+  async status() {
+    const state = await this.read();
+    const records = state.events || [];
+    return {
+      records,
+      updatedAt: state.updatedAt,
+      counts: {
+        success: records.filter(x => x.status === "success").length,
+        pending: records.filter(x => x.status === "pending").length,
+        failed: records.filter(x => x.status === "failed").length
+      }
+    };
+  }
+}
