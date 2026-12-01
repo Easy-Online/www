@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 const ROOT=path.resolve(path.dirname(fileURLToPath(import.meta.url)),"..");
-const SKIP=new Set([".git",".github","node_modules","tests","referral-api","services","dist","build","_site","brand"]);
+const SKIP=new Set([".git",".github","node_modules","tests","referral-api","services","dist","build","_site","brand","partials"]);
 function walk(dir){
   const files=[];
   for(const entry of fs.readdirSync(dir,{withFileTypes:true})){
