@@ -1,0 +1,26 @@
+location    = "southafricanorth"
+name_prefix = "easyconnect"
+environment = "prod"
+
+# Phase 1: create the Azure foundation only.
+deploy_container_app = false
+
+# Phase 2: after image publication and Key Vault secret seeding:
+# deploy_container_app = true
+# container_image      = "YOUR_ACR.azurecr.io/easy-connect-adapter:<immutable-tag>"
+
+shopify_api_version = "2026-10"
+shopify_shop_domain = "example.myshopify.com"
+
+d365_environment_url = "https://org.crm.dynamics.com"
+bc_environment       = "Production"
+bc_company_id        = ""
+
+allowed_origins = [
+  "https://your-easyfile-domain.example"
+]
+
+tags = {
+  owner       = "EasyFile"
+  cost-centre = "integration"
+}
