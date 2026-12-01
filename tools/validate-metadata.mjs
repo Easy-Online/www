@@ -1,7 +1,6 @@
 #!/usr/bin/env node
-"use strict";
-const fs=require("node:fs");
-const path=require("node:path");
+import fs from "node:fs";
+import path from "node:path";
 const ROOT=process.cwd();
 const pages=fs.readdirSync(ROOT,{withFileTypes:true}).filter(e=>e.isFile()&&e.name.toLowerCase().endsWith(".html")).map(e=>e.name);
 const checks=[
