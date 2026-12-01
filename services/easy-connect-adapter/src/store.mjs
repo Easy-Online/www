@@ -67,6 +67,55 @@ export class EventStore {
     return { duplicate, state };
   }
 
+  async controlPlaneSnapshot() {
+    const state = await this.read();
+    return buildSnapshot(state.events || [], state.entityLinks || [], state.projections || []);
+  }
+
+  async updateEntityLinkTarget({ id, provider, target, approvedBy = "operator" }) {
+    validateTargetProvider(provider);
+    let updated = null;
+    await this.transaction(current => {
+      current.entityLinks ||= [];
+      const index = current.entityLinks.findIndex(link => link.id === id);
+      if (index < 0) throw notFound("Entity link not found");
+      const link = current.entityLinks[index];
+      link.targets ||= {};
+      link.approvals ||= {};
+      link.targets[provider] = target && target.id ? {
+        id: String(target.id),
+        ...(target.number ? { number: String(target.number) } : {})
+      } : null;
+      link.approvals[provider] = {
+        status: target && target.id ? "approved" : "cleared",
+        approvedAt: new Date().toISOString(),
+        approvedBy
+      };
+      link.updatedAt = new Date().toISOString();
+      updated = structuredClone(link);
+      return current;
+    });
+    return updated;
+  }
+
+  async retryEvent({ id }) {
+    let event = null;
+    await this.transaction(current => {
+      const index = (current.events || []).findIndex(item => item.id === id);
+      if (index < 0) throw notFound("Event not found");
+      current.events[index] = {
+        ...current.events[index],
+        status: "pending",
+        error: null,
+        processing: { retryRequestedAt: new Date().toISOString(), queued: false },
+        updated: new Date().toISOString()
+      };
+      event = structuredClone(current.events[index]);
+      return current;
+    });
+    return { queued: false, event };
+  }
+
   async status() {
     const state = await this.read();
     const records = state.events || [];
@@ -80,4 +129,40 @@ export class EventStore {
       }
     };
   }
+}
+
+function buildSnapshot(events, mappings, projections) {
+  const unresolved = mappings.filter(link => {
+    const targets = link.targets || {};
+    return !targets.easyFile || !targets.dynamics365 || !targets.businessCentral;
+  });
+  return {
+    backend: "local",
+    generatedAt: new Date().toISOString(),
+    counts: {
+      mappings: mappings.length,
+      unresolved: unresolved.length,
+      projections: projections.length,
+      failed: events.filter(event => event.status === "failed").length,
+      deadLettered: events.filter(event => event.status === "dead-lettered").length,
+      retrying: events.filter(event => event.status === "retrying").length
+    },
+    mappings: mappings.slice(0, 200),
+    projections: projections.slice(0, 200),
+    exceptions: events.filter(event => ["failed", "dead-lettered", "retrying"].includes(event.status)).slice(0, 200)
+  };
+}
+
+function validateTargetProvider(provider) {
+  if (!["easyFile", "dynamics365", "businessCentral", "businessCentralCustomer"].includes(provider)) {
+    const error = new Error("Unsupported mapping target");
+    error.statusCode = 400;
+    throw error;
+  }
+}
+
+function notFound(message) {
+  const error = new Error(message);
+  error.statusCode = 404;
+  return error;
 }
