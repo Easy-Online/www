@@ -48,6 +48,7 @@
     { name: "Budgets", href: "easy-budgets.html", icon: "fa-chart-pie", group: "Finance", description: "Build and monitor business budgets", landing: true },
     { name: "Credit Control", href: "easy-credit-control.html", icon: "fa-hand-holding-dollar", group: "Finance", description: "Track outstanding accounts and credit-control follow-up", landing: true },
     { name: "Audit", href: "easy-audit.html", icon: "fa-magnifying-glass-chart", group: "Finance", description: "Review financial and operational records for audit readiness", landing: true },
+    { name: "Commissions", href: "easy-commissions.html", icon: "fa-coins", group: "Finance", description: "Calculate, approve, adjust and track sales commissions and payouts", landing: true },
 
     { name: "Job Card", href: "easy-job-card.html", icon: "fa-briefcase", group: "Operations", description: "Track service and repair work" },
     { name: "Payroll", href: "easy-payroll.html", icon: "fa-money-bill-wave", group: "Operations", description: "Prepare payroll summaries" },
