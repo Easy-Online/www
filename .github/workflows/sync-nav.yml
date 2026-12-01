@@ -122,7 +122,7 @@ jobs:
 
   deploy:
     needs: enforce-navigation
-    timeout-minutes: 15
+    timeout-minutes: 30
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
@@ -156,7 +156,7 @@ jobs:
       - name: Prepare live browser verification
         run: |
           npm ci --prefix tests/ux --no-audit --no-fund
-          cd tests/ux && npx playwright install chromium webkit
+          cd tests/ux && npx playwright install --with-deps chromium webkit
 
       - name: Verify every export and user journey on the deployed site
         env:
