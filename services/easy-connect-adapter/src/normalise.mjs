@@ -40,6 +40,7 @@ function buildSummary(topic, payload = {}) {
       currency: text(payload.currency),
       subtotal: text(payload.current_subtotal_price || payload.subtotal_price),
       tax: text(payload.current_total_tax || payload.total_tax),
+      shipping: orderShipping(payload),
       total: text(payload.current_total_price || payload.total_price),
       lineItems: array(payload.line_items).slice(0, 100).map(item => ({
         id: String(item?.admin_graphql_api_id || item?.id || ""),
@@ -103,6 +104,20 @@ function buildSummary(topic, payload = {}) {
     };
   }
   return {};
+}
+
+function orderShipping(payload = {}) {
+  const setAmount = payload?.current_total_shipping_price_set?.shop_money?.amount ||
+    payload?.total_shipping_price_set?.shop_money?.amount;
+  if (setAmount !== undefined && setAmount !== null && String(setAmount).trim() !== "") {
+    return text(setAmount);
+  }
+  const total = array(payload.shipping_lines).reduce((sum, line) => {
+    const value = line?.discounted_price ?? line?.price ?? 0;
+    const number = Number(value);
+    return sum + (Number.isFinite(number) ? number : 0);
+  }, 0);
+  return total ? String(total) : "";
 }
 
 function array(value) {
