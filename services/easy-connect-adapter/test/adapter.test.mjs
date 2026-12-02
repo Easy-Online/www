@@ -43,7 +43,15 @@ test("rejects an invalid Shopify webhook signature", async () => {
 test("accepts, normalises and deduplicates valid Shopify order webhooks", async () => {
   const store = new EventStore();
   const app = createApp({ config: config(), store });
-  const body = JSON.stringify({ id: 123, name: "#1001", total_price: "199.00", currency: "ZAR" });
+  const body = JSON.stringify({
+    id: 123,
+    name: "#1001",
+    subtotal_price: "174.00",
+    total_tax: "15.00",
+    total_price: "199.00",
+    currency: "ZAR",
+    total_shipping_price_set: { shop_money: { amount: "10.00" } }
+  });
   const signature = createHmac("sha256", "secret").update(Buffer.from(body)).digest("base64");
   const headers = {
     "content-type": "application/json",
@@ -65,6 +73,7 @@ test("accepts, normalises and deduplicates valid Shopify order webhooks", async 
   assert.equal(status.records[0].entity, "Order");
   assert.equal(status.records[0].route, "Shopify → Easy Sales Order");
   assert.equal(status.records[0].summary.currency, "ZAR");
+  assert.equal(status.records[0].summary.shipping, "10.00");
 });
 
 test("Shopify health uses the configured 2026-10 GraphQL endpoint", async () => {

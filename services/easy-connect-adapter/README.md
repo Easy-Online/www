@@ -121,3 +121,57 @@ The Easy Connect browser UI keeps the operator token in memory only. It is not s
 Mapping approval changes reconciliation state only. It does **not** enable Dataverse or Business Central writes; those remain controlled independently by the worker write switches.
 
 Manual retries use a distinct Service Bus `messageId` so an operator-approved replay is not suppressed by the queue's duplicate-detection window. The original event correlation ID is retained for traceability.
+
+
+## Authenticated EasyFile projection sync
+
+Server-side projections are claimed into local-first EasyFile modules through a short-lived browser session.
+
+### Authentication
+
+1. The user enters the dedicated `EASY_CONNECT_PROJECTION_TOKEN` in Easy Connect.
+2. The browser calls `POST /projection-session` with a per-tab session ID.
+3. The adapter returns an HMAC-signed session ticket (60 minutes by default).
+4. The long-lived token is immediately cleared from the input.
+5. The short-lived ticket and session ID are kept only in `sessionStorage`.
+
+Projection endpoints accept the ticket through `X-EasyFile-Sync-Ticket` and bind it to `X-EasyFile-Session-Id`.
+
+### Projection lifecycle
+
+```text
+ready
+  ↓ claim
+claimed (15-minute lease)
+  ├─ release → ready
+  ├─ lease expiry → reclaimable
+  └─ complete → completed
+```
+
+Only the claiming browser session can release or complete an active lease.
+
+### Local import
+
+The browser-side projection bridge is loaded only by:
+
+- Easy CRM
+- Easy Sales Order
+- Easy Inventory
+
+A claimed projection never writes automatically. The destination page asks the user to confirm before changing local browser storage.
+
+The local record stores `easyConnectProjectionId` so a completion acknowledgement can be retried without duplicating the local record if the network fails after the local write.
+
+On successful completion, the projection is marked `completed` and the associated entity link receives the actual EasyFile record ID/module.
+
+### Endpoints
+
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| POST | `/projection-session` | Exchange the long-lived sync token for a short-lived session ticket |
+| GET | `/projections` | List ready, expired or same-session claimed projections |
+| POST | `/projections/claim` | Acquire/renew the projection lease |
+| POST | `/projections/release` | Release a claim without importing |
+| POST | `/projections/complete` | Acknowledge the real local EasyFile record ID |
+
+Azure claims use Cosmos DB ETags with an `If-Match` access condition so concurrent claim attempts do not silently overwrite each other.

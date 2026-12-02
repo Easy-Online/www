@@ -41,6 +41,7 @@ function projectionData(event) {
       currency: summary.currency || "",
       subtotal: summary.subtotal || "",
       tax: summary.tax || "",
+      shipping: summary.shipping || "",
       total: summary.total || "",
       financialStatus: summary.financialStatus || "",
       fulfilmentStatus: summary.fulfilmentStatus || "",

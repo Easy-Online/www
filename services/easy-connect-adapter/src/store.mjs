@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { buildEntityLinkCandidate, mergeEntityLink } from "./entity-links.mjs";
 
-const EMPTY = { events: [], entityLinks: [], processedIds: [], updatedAt: null };
+const EMPTY = { events: [], entityLinks: [], projections: [], processedIds: [], updatedAt: null };
 
 export class EventStore {
   constructor(file = "") {
@@ -66,6 +66,96 @@ export class EventStore {
       return current;
     });
     return { duplicate, state };
+  }
+
+  async listProjections({ sessionId = "", limit = 100 } = {}) {
+    const state = await this.read();
+    const now = Date.now();
+    return (state.projections || [])
+      .filter(projection => isProjectionVisible(projection, sessionId, now))
+      .sort((a, b) => String(b.updatedAt || b.createdAt || "").localeCompare(String(a.updatedAt || a.createdAt || "")))
+      .slice(0, Math.min(Math.max(Number(limit) || 100, 1), 200))
+      .map(projection => structuredClone(projection));
+  }
+
+  async claimProjection({ id, sessionId, leaseMinutes = 15 }) {
+    if (!id || !sessionId) throw badRequest("id and sessionId are required");
+    let claimed = null;
+    await this.transaction(current => {
+      current.projections ||= [];
+      const index = current.projections.findIndex(item => item.id === id);
+      if (index < 0) throw notFound("Projection not found");
+      const projection = current.projections[index];
+      assertProjectionClaimable(projection, sessionId);
+      const now = new Date();
+      projection.status = "claimed";
+      projection.claim = {
+        sessionId,
+        claimedAt: now.toISOString(),
+        expiresAt: new Date(now.getTime() + Math.max(Number(leaseMinutes) || 15, 1) * 60000).toISOString()
+      };
+      projection.updatedAt = now.toISOString();
+      claimed = structuredClone(projection);
+      return current;
+    });
+    return claimed;
+  }
+
+  async releaseProjection({ id, sessionId }) {
+    if (!id || !sessionId) throw badRequest("id and sessionId are required");
+    let released = null;
+    await this.transaction(current => {
+      const projection = (current.projections || []).find(item => item.id === id);
+      if (!projection) throw notFound("Projection not found");
+      assertClaimOwner(projection, sessionId);
+      projection.status = "ready";
+      projection.claim = null;
+      projection.updatedAt = new Date().toISOString();
+      released = structuredClone(projection);
+      return current;
+    });
+    return released;
+  }
+
+  async completeProjection({ id, sessionId, easyFileId, module }) {
+    if (!id || !sessionId || !easyFileId || !module) throw badRequest("id, sessionId, easyFileId and module are required");
+    let completed = null;
+    await this.transaction(current => {
+      current.projections ||= [];
+      current.entityLinks ||= [];
+      const projection = current.projections.find(item => item.id === id);
+      if (!projection) throw notFound("Projection not found");
+
+      if (projection.status === "completed") {
+        assertMatchingCompletion(projection, sessionId, easyFileId, module);
+      } else {
+        assertClaimOwner(projection, sessionId);
+        projection.status = "completed";
+        projection.claim = null;
+        projection.completed = {
+          sessionId,
+          module: String(module),
+          easyFileId: String(easyFileId),
+          completedAt: new Date().toISOString()
+        };
+        projection.updatedAt = projection.completed.completedAt;
+      }
+
+      const link = current.entityLinks.find(item => item.id === projection.sourceLinkId);
+      if (!link) throw notFound("Projection entity link not found");
+      link.targets ||= {};
+      link.approvals ||= {};
+      link.targets.easyFile = { id: String(easyFileId), module: String(module) };
+      link.approvals.easyFile = {
+        status: "claimed",
+        approvedBy: "easyfile-session",
+        approvedAt: projection.completed.completedAt
+      };
+      link.updatedAt = projection.completed.completedAt;
+      completed = structuredClone(projection);
+      return current;
+    });
+    return completed;
   }
 
   async controlPlaneSnapshot() {
@@ -181,4 +271,43 @@ function conflict(message) {
   const error = new Error(message);
   error.statusCode = 409;
   return error;
+}
+
+function isProjectionVisible(projection, sessionId, now = Date.now()) {
+  if (!projection || projection.status === "completed") return false;
+  if (projection.status === "ready") return true;
+  if (projection.status !== "claimed") return false;
+  const expiresAt = Date.parse(projection.claim?.expiresAt || "");
+  if (!Number.isFinite(expiresAt) || expiresAt <= now) return true;
+  return Boolean(sessionId && projection.claim?.sessionId === sessionId);
+}
+
+function assertProjectionClaimable(projection, sessionId) {
+  if (projection.status === "completed") throw conflict("Projection is already completed");
+  if (projection.status === "ready") return;
+  if (projection.status !== "claimed") throw conflict("Projection is not claimable");
+  const expiresAt = Date.parse(projection.claim?.expiresAt || "");
+  const expired = !Number.isFinite(expiresAt) || expiresAt <= Date.now();
+  const sameSession = projection.claim?.sessionId === sessionId;
+  if (!expired && !sameSession) throw conflict("Projection is currently claimed by another session");
+}
+
+function assertClaimOwner(projection, sessionId) {
+  if (projection.status !== "claimed" || projection.claim?.sessionId !== sessionId) {
+    throw conflict("Projection is not claimed by this session");
+  }
+  const expiresAt = Date.parse(projection.claim?.expiresAt || "");
+  if (Number.isFinite(expiresAt) && expiresAt <= Date.now()) {
+    throw conflict("Projection claim has expired");
+  }
+}
+
+function assertMatchingCompletion(projection, sessionId, easyFileId, module) {
+  const completed = projection?.completed;
+  if (!completed ||
+      completed.sessionId !== String(sessionId) ||
+      completed.easyFileId !== String(easyFileId) ||
+      completed.module !== String(module)) {
+    throw conflict("Projection was already completed with different acknowledgement details");
+  }
 }

@@ -32,3 +32,6 @@ enable_d365_writes      = false
 enable_bc_writes        = false
 d365_customer_entity_set = ""
 d365_external_key_column = ""
+
+# Projection claim/session durations are runtime defaults (15/60 minutes).
+# EASY_CONNECT_PROJECTION_TOKEN is seeded in Key Vault, never in tfvars.

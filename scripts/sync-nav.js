@@ -429,6 +429,10 @@
       ensureScript("assets/js/easyfile-fulfilment-bridge.js", "easyfileFulfilmentBridge");
     }
 
+    if (["easy-crm.html", "easy-sales-order.html", "easy-inventory.html"].includes(current)) {
+      ensureScript("assets/js/easy-connect-projection-bridge.js", "easyConnectProjectionBridge");
+    }
+
     if (MODULE_FILES.has(current)) {
       ensureScript("assets/js/easyfile-module-actions.js", "easyfileModuleActions");
       if (current !== "easy-edit.html") ensureScript("assets/js/easyfile-edit-handoff.js", "easyfileEditHandoff");

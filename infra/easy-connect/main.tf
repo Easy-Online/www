@@ -19,6 +19,7 @@ locals {
   key_vault_secret_uris = {
     easy_connect_api_key    = "https://${azurerm_key_vault.main.name}.vault.azure.net/secrets/easy-connect-api-key"
     operator_token          = "https://${azurerm_key_vault.main.name}.vault.azure.net/secrets/easy-connect-operator-token"
+    projection_token        = "https://${azurerm_key_vault.main.name}.vault.azure.net/secrets/easy-connect-projection-token"
     shopify_access_token    = "https://${azurerm_key_vault.main.name}.vault.azure.net/secrets/shopify-access-token"
     shopify_webhook_secret  = "https://${azurerm_key_vault.main.name}.vault.azure.net/secrets/shopify-webhook-secret"
     microsoft_tenant_id     = "https://${azurerm_key_vault.main.name}.vault.azure.net/secrets/microsoft-tenant-id"
@@ -210,6 +211,12 @@ resource "azurerm_container_app" "adapter" {
   }
 
   secret {
+    name                = "easy-connect-projection-token"
+    key_vault_secret_id = local.key_vault_secret_uris.projection_token
+    identity            = azurerm_user_assigned_identity.adapter.id
+  }
+
+  secret {
     name                = "shopify-access-token"
     key_vault_secret_id = local.key_vault_secret_uris.shopify_access_token
     identity            = azurerm_user_assigned_identity.adapter.id
@@ -269,6 +276,18 @@ resource "azurerm_container_app" "adapter" {
       env {
         name        = "EASY_CONNECT_OPERATOR_TOKEN"
         secret_name = "easy-connect-operator-token"
+      }
+      env {
+        name        = "EASY_CONNECT_PROJECTION_TOKEN"
+        secret_name = "easy-connect-projection-token"
+      }
+      env {
+        name  = "EASY_CONNECT_PROJECTION_LEASE_MINUTES"
+        value = "15"
+      }
+      env {
+        name  = "EASY_CONNECT_PROJECTION_SESSION_MINUTES"
+        value = "60"
       }
       env {
         name  = "SHOPIFY_API_VERSION"

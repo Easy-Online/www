@@ -30,6 +30,7 @@ Before enabling the Container App:
 2. Seed these Key Vault secrets using an approved secret-management process:
    - `easy-connect-api-key`
    - `easy-connect-operator-token`
+   - `easy-connect-projection-token`
    - `shopify-access-token`
    - `shopify-webhook-secret`
    - `microsoft-tenant-id`
@@ -87,3 +88,10 @@ Provider mutation switches default to false. Terraform also blocks enabling Data
 ### Operator access
 
 The public adapter references `easy-connect-operator-token` from Key Vault separately from the service API key. Use it only as a short-lived operator credential for the Easy Connect control plane. It is not injected into the worker Container App.
+
+
+### EasyFile projection sync
+
+The adapter also references `easy-connect-projection-token` from Key Vault. The browser uses this long-lived secret only once to obtain a short-lived HMAC sync ticket tied to a per-tab EasyFile session ID. The long-lived token is cleared from the input immediately and is not stored in localStorage or sessionStorage.
+
+Projection claims use a 15-minute lease by default. Sync tickets default to 60 minutes. Both durations are configurable through environment variables.

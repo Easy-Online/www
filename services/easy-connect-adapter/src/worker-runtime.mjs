@@ -44,14 +44,37 @@ export function createRepository(container) {
     },
 
     async upsertProjection(projection) {
-      const existing = await read(container, projection.id, projection.partitionKey);
-      const document = {
-        ...projection,
-        createdAt: existing?.createdAt || projection.createdAt,
-        updatedAt: new Date().toISOString()
-      };
-      await container.items.upsert(document);
-      return document;
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        const existing = await read(container, projection.id, projection.partitionKey);
+        const document = {
+          ...projection,
+          createdAt: existing?.createdAt || projection.createdAt,
+          status: existing?.status === "claimed" || existing?.status === "completed" ? existing.status : projection.status,
+          ...(existing?.claim ? { claim:existing.claim } : {}),
+          ...(existing?.completed ? { completed:existing.completed } : {}),
+          updatedAt: new Date().toISOString()
+        };
+
+        if (!existing) {
+          try {
+            const { resource } = await container.items.create(document);
+            return resource || document;
+          } catch (error) {
+            if (!isConflict(error) || attempt === 3) throw error;
+            continue;
+          }
+        }
+
+        try {
+          const { resource } = await container.item(projection.id, projection.partitionKey).replace(document, {
+            accessCondition: { type:"IfMatch", condition:existing._etag }
+          });
+          return resource || document;
+        } catch (error) {
+          if (!isPreconditionFailed(error) || attempt === 3) throw error;
+        }
+      }
+      throw new Error("Projection changed repeatedly while the worker was refreshing it");
     },
 
     async updateEventStatus(event, status, processing = {}) {
@@ -88,4 +111,12 @@ function assertConfig(config) {
   if (required.some(value => !value)) {
     throw new Error("Azure worker configuration is incomplete");
   }
+}
+
+function isConflict(error) {
+  return error?.code === 409 || error?.statusCode === 409;
+}
+
+function isPreconditionFailed(error) {
+  return error?.code === 412 || error?.statusCode === 412;
 }
