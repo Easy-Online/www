@@ -7,6 +7,8 @@ export function loadConfig(env = process.env) {
     storeFile: env.EASY_CONNECT_STORE_FILE || "",
     apiKey: env.EASY_CONNECT_API_KEY || "",
     operatorToken: env.EASY_CONNECT_OPERATOR_TOKEN || "",
+    projectionToken: env.EASY_CONNECT_PROJECTION_TOKEN || "",
+    projectionLeaseMinutes: positiveInteger(env.EASY_CONNECT_PROJECTION_LEASE_MINUTES, 15),
     azure: {
       clientId: env.AZURE_CLIENT_ID || "",
       serviceBusNamespace: normalizeServiceBusNamespace(env.AZURE_SERVICEBUS_NAMESPACE || ""),
