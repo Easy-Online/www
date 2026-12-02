@@ -207,7 +207,12 @@ POST /webhooks/shopify/fulfillments-create
 GET  /sync/status
 GET  /control-plane
 POST /control-plane/mappings
-POST /control-plane/retry</pre>
+POST /control-plane/retry
+POST /projection-session
+GET  /projections
+POST /projections/claim
+POST /projections/release
+POST /projections/complete</pre>
         <div class="ec-note mt-3">The adapter should verify Shopify webhook HMAC signatures, obtain Microsoft tokens server-side, enforce idempotency keys and keep a durable retry/dead-letter queue.</div>
       </article>
 
@@ -273,6 +278,39 @@ POST /control-plane/retry</pre>
               <tbody id="controlExceptionRows"><tr><td colspan="6" class="text-center text-gray-500">Connect to load processing exceptions.</td></tr></tbody>
             </table>
           </div>
+        </div>
+      </article>
+
+      <article class="ec-card span-12" id="projectionInbox">
+        <div class="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 class="text-lg">EasyFile projection inbox</h2>
+            <p class="text-sm mt-1">Claim server-side CRM, Sales Order and Inventory projections into this browser only after explicit review.</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <span id="projectionSyncStatus" class="ec-status status-off">Not authenticated</span>
+            <button class="ec-btn ec-btn-outline" id="btnProjectionRefresh" type="button"><i class="fa-solid fa-rotate"></i>Refresh</button>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-3 mt-4">
+          <div class="ec-field lg:col-span-2">
+            <label for="projectionSyncToken">EasyFile sync access token</label>
+            <input id="projectionSyncToken" type="password" autocomplete="off" placeholder="Used once to create a short-lived sync session">
+            <p class="text-xs text-gray-500 mt-2">The long-lived token is not stored. Easy Connect exchanges it for a short-lived session ticket kept in sessionStorage for this browser tab.</p>
+          </div>
+          <div class="flex items-end">
+            <button class="ec-btn ec-btn-primary w-full" id="btnProjectionAuth" type="button"><i class="fa-solid fa-user-shield"></i>Authenticate sync session</button>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mt-4">
+          <div class="ec-card"><p class="text-xs font-black uppercase">Available / claimed here</p><div id="projectionReadyCount" class="text-2xl font-black text-blue-600 mt-1">0</div></div>
+          <div class="ec-note md:col-span-2"><strong>Local-first control:</strong> claiming reserves a projection temporarily. The target EasyFile module still asks for confirmation before writing to local browser storage.</div>
+        </div>
+        <div class="ec-table-wrap mt-4">
+          <table class="ec-table">
+            <thead><tr><th>Projection</th><th>Shopify source</th><th>Summary</th><th>Status</th><th>Updated</th><th>Action</th></tr></thead>
+            <tbody id="projectionRows"><tr><td colspan="6" class="text-center text-gray-500">Authenticate a sync session to load projections.</td></tr></tbody>
+          </table>
         </div>
       </article>
 
@@ -452,6 +490,7 @@ $("btnClearLog").addEventListener("click",()=>{logItems=[];localStorage.removeIt
 hydrate();
 </script>
 <script defer src="assets/js/easy-connect-control-plane.js"></script>
+<script defer src="assets/js/easy-connect-projection-inbox.js"></script>
 <script defer src="scripts/sync-nav.js"></script>
 </body>
 </html>
