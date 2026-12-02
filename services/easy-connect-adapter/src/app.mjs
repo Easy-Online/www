@@ -1,4 +1,4 @@
-import { corsHeaders, verifyApiKey, verifyShopifyHmac } from "./security.mjs";
+import { corsHeaders, issueProjectionSessionTicket, verifyApiKey, verifyProjectionSessionTicket, verifyShopifyHmac } from "./security.mjs";
 import { shopifyHealth, d365Health, businessCentralHealth } from "./providers.mjs";
 import { normaliseShopifyEvent } from "./normalise.mjs";
 
@@ -16,6 +16,7 @@ export function createApp({ config, store, fetchImpl = fetch }) {
     try {
       const protectedRoute = path === "/health" || path === "/sync" || path === "/sync/status";
       const operatorRoute = path === "/control-plane" || path.startsWith("/control-plane/");
+      const projectionSessionRoute = path === "/projection-session";
       const projectionRoute = path === "/projections" || path.startsWith("/projections/");
       if (protectedRoute) {
         const serviceAuth = verifyApiKey(request, config.apiKey);
@@ -32,12 +33,34 @@ export function createApp({ config, store, fetchImpl = fetch }) {
           return response(status, { error: auth.reason }, cors);
         }
       }
-      if (projectionRoute) {
+      if (projectionSessionRoute) {
         const auth = verifyApiKey(request, config.projectionToken);
         if (!auth.ok) {
           const status = auth.reason === "auth_not_configured" ? 503 : 401;
           return response(status, { error: auth.reason }, cors);
         }
+      }
+      if (projectionRoute) {
+        const sessionId = request.headers.get("x-easyfile-session-id") || "";
+        const auth = verifyProjectionSessionTicket(request, config.projectionToken, sessionId);
+        if (!auth.ok) {
+          const status = auth.reason === "auth_not_configured" ? 503 : 401;
+          return response(status, { error: auth.reason }, cors);
+        }
+      }
+      if (request.method === "POST" && path === "/projection-session") {
+        const sessionId = request.headers.get("x-easyfile-session-id") || "";
+        if (!sessionId) return response(400, { error:"request_error", message:"x-easyfile-session-id is required" }, cors);
+        const ticket = issueProjectionSessionTicket({
+          sessionId,
+          secret:config.projectionToken,
+          minutes:config.projectionSessionMinutes
+        });
+        return response(200, {
+          authenticated:true,
+          ticket,
+          expiresAt:new Date(Date.now() + config.projectionSessionMinutes * 60000).toISOString()
+        }, cors);
       }
       if (request.method === "GET" && path === "/health") {
         return await handleHealth(url.searchParams.get("provider"), config, fetchImpl, cors);
