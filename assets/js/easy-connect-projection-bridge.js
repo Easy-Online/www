@@ -20,7 +20,7 @@
   try { pending = JSON.parse(pendingRaw); }
   catch { return; }
 
-  const projection = pending?.projection;
+  let projection = pending?.projection;
   if (!projection || projection.id !== requestedId) return;
 
   const ticket = sessionStorage.getItem(TICKET_KEY) || "";
@@ -34,7 +34,7 @@
   setTimeout(runImport, 50);
 
   async function runImport() {
-    const existing = findExistingLocal(projection);
+    let existing = findExistingLocal(projection);
     if (!existing) {
       const label = projectionLabel(projection);
       const approved = confirm("Import " + label + " into " + moduleLabel(current) + "?\n\nThis writes only to this browser's EasyFile storage.");
@@ -46,8 +46,16 @@
       }
     }
 
+    let localWriteOccurred = false;
     try {
+      const renewed = await renewClaim();
+      projection = renewed.projection;
+      pending.projection = projection;
+      sessionStorage.setItem(PENDING_KEY, JSON.stringify(pending));
+
+      existing = findExistingLocal(projection);
       const result = existing || importProjection(projection);
+      localWriteOccurred = !existing;
       await complete(result.id, result.module);
       clearPending();
       notify("Easy Connect import completed: " + result.id);
@@ -55,6 +63,10 @@
     } catch (error) {
       console.error("Easy Connect projection import failed", error);
       notify("Easy Connect import was not completed: " + error.message);
+      if (localWriteOccurred) {
+        sessionStorage.setItem(PENDING_KEY, JSON.stringify(pending));
+        removeProjectionQuery(true);
+      }
     }
   }
 
@@ -138,17 +150,27 @@
     const orderNumber = uniqueOrderNumber(String(data.orderNumber || ""), history, item);
     const now = new Date().toISOString();
     const today = localDate();
-    const items = Array.isArray(data.items) ? data.items.map(line => ({
+    const baseItems = Array.isArray(data.items) ? data.items.map(line => ({
       sku:String(line.sku || "").trim(),
       desc:String(line.title || line.sku || "Shopify item").trim(),
       qty:Math.max(Number(line.quantity || 0), 0),
       unit:"ea",
       price:Math.max(Number(line.price || 0), 0),
-      disc:discountPercent(line),
-      vat:0
+      disc:discountPercent(line)
     })) : [];
 
-    if (!items.length) throw new Error("Shopify sales-order projection has no line items.");
+    if (!baseItems.length) throw new Error("Shopify sales-order projection has no line items.");
+
+    const sourceSubtotal = numericOr(data.subtotal, NaN);
+    const sourceTax = Math.max(numericOr(data.tax, 0), 0);
+    const sourceTotal = numericOr(data.total, NaN);
+    const lineNet = baseItems.reduce((sum, line) => sum + line.qty * line.price * (1 - line.disc / 100), 0);
+    const resolvedSubtotal = Number.isFinite(sourceSubtotal) ? Math.max(sourceSubtotal, 0) : lineNet;
+    const overallDiscount = lineNet > 0 ? Math.max(0, Math.min(100, (lineNet - resolvedSubtotal) / lineNet * 100)) : 0;
+    const effectiveVat = resolvedSubtotal > 0 ? Math.max(0, Math.min(100, sourceTax / resolvedSubtotal * 100)) : 0;
+    const derivedShipping = Number.isFinite(sourceTotal) ? Math.max(0, sourceTotal - resolvedSubtotal - sourceTax) : 0;
+    const shipping = Math.max(numericOr(data.shipping, derivedShipping), 0);
+    const items = baseItems.map(line => ({ ...line, vat:effectiveVat }));
 
     const fields = {
       customerCompany:String(data.customerEmail || "Shopify customer"),
@@ -176,12 +198,13 @@
         "Shopify fulfilment status: " + String(data.fulfilmentStatus || "unknown"),
         "Shopify subtotal: " + String(data.subtotal || ""),
         "Shopify tax: " + String(data.tax || ""),
+        "Shopify shipping: " + String(data.shipping || shipping),
         "Shopify total: " + String(data.total || "")
       ].join("\n"),
       terms:"",
-      overallDiscount:"0",
-      shipping:"0",
-      defaultVat:"0"
+      overallDiscount:String(overallDiscount),
+      shipping:String(shipping),
+      defaultVat:String(effectiveVat)
     };
 
     const record = {
@@ -215,8 +238,10 @@
       inventoryQuantity:0
     }];
 
+    const reservedSkus = new Set(inventory.map(record => String(record.sku || "").trim().toUpperCase()).filter(Boolean));
     const additions = variants.map((variant, index) => {
-      const sku = chooseSku(variant, data, item, index, inventory);
+      const sku = chooseSku(variant, data, item, index, reservedSkus, variants.length);
+      reservedSkus.add(sku);
       return {
         sku,
         name:String(data.title || "Shopify product") + (variant.title && variant.title !== "Default Title" ? " — " + String(variant.title) : ""),
@@ -237,20 +262,19 @@
     return { id:groupId, module:"easy-inventory" };
   }
 
-  function chooseSku(variant, data, item, index, inventory) {
-    const candidates = [
-      String(variant.sku || "").trim().toUpperCase(),
-      String(data.handle || "").trim().toUpperCase().replace(/[^A-Z0-9_-]+/g,"-"),
-      "SHOPIFY-" + String(item.source?.id || item.id).split("/").pop().replace(/[^A-Z0-9]+/gi,"").toUpperCase() + (index ? "-" + (index + 1) : "")
-    ].filter(Boolean);
+  function chooseSku(variant, data, item, index, reservedSkus, variantCount) {
+    const explicit = String(variant.sku || "").trim().toUpperCase();
+    const handle = String(data.handle || "").trim().toUpperCase().replace(/[^A-Z0-9_-]+/g,"-");
+    const sourceTail = String(item.source?.id || item.id).split("/").pop().replace(/[^A-Z0-9]+/gi,"").toUpperCase();
+    const base = explicit || (handle ? handle + (variantCount > 1 ? "-" + (index + 1) : "") : "") ||
+      ("SHOPIFY-" + sourceTail + (index ? "-" + (index + 1) : ""));
 
-    let sku = candidates[0] || ("SHOPIFY-" + Date.now());
-    const conflict = inventory.find(record => String(record.sku || "").toUpperCase() === sku && record.easyConnectProjectionId !== item.id);
-    if (conflict) {
-      sku = sku + "-EC" + (index + 1);
-      if (inventory.some(record => String(record.sku || "").toUpperCase() === sku && record.easyConnectProjectionId !== item.id)) {
-        throw new Error("Inventory SKU conflict requires manual mapping: " + candidates[0]);
-      }
+    let sku = base || ("SHOPIFY-" + Date.now() + "-" + (index + 1));
+    let suffix = 2;
+    while (reservedSkus.has(sku)) {
+      sku = base + "-EC" + suffix;
+      suffix += 1;
+      if (suffix > 1000) throw new Error("Unable to allocate a unique inventory SKU for variant " + (index + 1));
     }
     return sku;
   }
@@ -281,6 +305,24 @@
     const vat = numericOr(data.tax, 0);
     const grand = numericOr(data.total, subtotal + vat);
     return { gross, lineDiscount, overallDiscount:0, subtotal, vat, shipping:Math.max(0, grand - subtotal - vat), grand };
+  }
+
+  async function renewClaim() {
+    const response = await fetch(base + "/projections/claim", {
+      method:"POST",
+      headers:{
+        accept:"application/json",
+        "content-type":"application/json",
+        "x-easyfile-session-id":sessionId,
+        "x-easyfile-sync-ticket":ticket
+      },
+      body:JSON.stringify({ id:projection.id, partitionKey:projection.partitionKey })
+    });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok || !body.projection) {
+      throw new Error(body.message || body.error || "Projection claim could not be renewed.");
+    }
+    return body;
   }
 
   async function complete(easyFileId, module) {
