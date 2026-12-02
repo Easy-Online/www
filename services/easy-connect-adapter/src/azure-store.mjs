@@ -141,6 +141,112 @@ export class AzureEventStore {
     }
   }
 
+  async listProjections({ sessionId = "", limit = 100 } = {}) {
+    const safeLimit = Math.min(Math.max(Number(limit) || 100, 1), 200);
+    const query = {
+      query: `SELECT TOP ${safeLimit * 2} * FROM c WHERE c.documentType = @type AND c.status != @completed ORDER BY c.updatedAt DESC`,
+      parameters: [
+        { name: "@type", value: "easyfile-projection" },
+        { name: "@completed", value: "completed" }
+      ]
+    };
+    const { resources = [] } = await this.container.items.query(query).fetchAll();
+    const now = Date.now();
+    return resources
+      .filter(projection => isProjectionVisible(projection, sessionId, now))
+      .slice(0, safeLimit);
+  }
+
+  async claimProjection({ id, partitionKey, sessionId, leaseMinutes = 15 }) {
+    if (!id || !partitionKey || !sessionId) throw badRequest("id, partitionKey and sessionId are required");
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const projection = await this.readItem(id, partitionKey);
+      if (!projection || projection.documentType !== "easyfile-projection") throw notFound("Projection not found");
+      assertProjectionClaimable(projection, sessionId);
+      const now = new Date();
+      const claimed = {
+        ...projection,
+        status: "claimed",
+        claim: {
+          sessionId,
+          claimedAt: now.toISOString(),
+          expiresAt: new Date(now.getTime() + Math.max(Number(leaseMinutes) || 15, 1) * 60000).toISOString()
+        },
+        updatedAt: now.toISOString()
+      };
+      try {
+        const { resource } = await this.container.item(id, partitionKey).replace(claimed, {
+          accessCondition: { type: "IfMatch", condition: projection._etag }
+        });
+        return resource || claimed;
+      } catch (error) {
+        if (!isPreconditionFailed(error) || attempt === 2) throw error;
+      }
+    }
+    throw conflict("Projection claim conflict");
+  }
+
+  async releaseProjection({ id, partitionKey, sessionId }) {
+    if (!id || !partitionKey || !sessionId) throw badRequest("id, partitionKey and sessionId are required");
+    const projection = await this.readItem(id, partitionKey);
+    if (!projection || projection.documentType !== "easyfile-projection") throw notFound("Projection not found");
+    assertClaimOwner(projection, sessionId);
+    const released = {
+      ...projection,
+      status: "ready",
+      claim: null,
+      updatedAt: new Date().toISOString()
+    };
+    const { resource } = await this.container.item(id, partitionKey).replace(released, {
+      accessCondition: { type: "IfMatch", condition: projection._etag }
+    });
+    return resource || released;
+  }
+
+  async completeProjection({ id, partitionKey, sessionId, easyFileId, module }) {
+    if (!id || !partitionKey || !sessionId || !easyFileId || !module) {
+      throw badRequest("id, partitionKey, sessionId, easyFileId and module are required");
+    }
+    const projection = await this.readItem(id, partitionKey);
+    if (!projection || projection.documentType !== "easyfile-projection") throw notFound("Projection not found");
+    assertClaimOwner(projection, sessionId);
+
+    const completedAt = new Date().toISOString();
+    const completed = {
+      ...projection,
+      status: "completed",
+      claim: null,
+      completed: {
+        sessionId,
+        module: String(module),
+        easyFileId: String(easyFileId),
+        completedAt
+      },
+      updatedAt: completedAt
+    };
+
+    const { resource } = await this.container.item(id, partitionKey).replace(completed, {
+      accessCondition: { type: "IfMatch", condition: projection._etag }
+    });
+
+    if (projection.sourceLinkId) {
+      const link = await this.readItem(projection.sourceLinkId, projection.partitionKey);
+      if (link?.documentType === "entity-link") {
+        link.targets ||= {};
+        link.approvals ||= {};
+        link.targets.easyFile = { id: String(easyFileId), module: String(module) };
+        link.approvals.easyFile = {
+          status: "claimed",
+          approvedBy: "easyfile-session",
+          approvedAt: completedAt
+        };
+        link.updatedAt = completedAt;
+        await this.container.items.upsert(link);
+      }
+    }
+    return resource || completed;
+  }
+
   async controlPlaneSnapshot() {
     const [
       mappings,
@@ -389,4 +495,37 @@ function conflict(message) {
   const error = new Error(message);
   error.statusCode = 409;
   return error;
+}
+
+function isProjectionVisible(projection, sessionId, now = Date.now()) {
+  if (!projection || projection.status === "completed") return false;
+  if (projection.status === "ready") return true;
+  if (projection.status !== "claimed") return false;
+  const expiresAt = Date.parse(projection.claim?.expiresAt || "");
+  if (!Number.isFinite(expiresAt) || expiresAt <= now) return true;
+  return Boolean(sessionId && projection.claim?.sessionId === sessionId);
+}
+
+function assertProjectionClaimable(projection, sessionId) {
+  if (projection.status === "completed") throw conflict("Projection is already completed");
+  if (projection.status === "ready") return;
+  if (projection.status !== "claimed") throw conflict("Projection is not claimable");
+  const expiresAt = Date.parse(projection.claim?.expiresAt || "");
+  const expired = !Number.isFinite(expiresAt) || expiresAt <= Date.now();
+  const sameSession = projection.claim?.sessionId === sessionId;
+  if (!expired && !sameSession) throw conflict("Projection is currently claimed by another session");
+}
+
+function assertClaimOwner(projection, sessionId) {
+  if (projection.status !== "claimed" || projection.claim?.sessionId !== sessionId) {
+    throw conflict("Projection is not claimed by this session");
+  }
+  const expiresAt = Date.parse(projection.claim?.expiresAt || "");
+  if (Number.isFinite(expiresAt) && expiresAt <= Date.now()) {
+    throw conflict("Projection claim has expired");
+  }
+}
+
+function isPreconditionFailed(error) {
+  return error?.code === 412 || error?.statusCode === 412;
 }
