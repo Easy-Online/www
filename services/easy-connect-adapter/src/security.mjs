@@ -20,6 +20,35 @@ export function verifyApiKey(request, expected) {
   return { ok: a.length === b.length && timingSafeEqual(a, b), reason: "invalid_credentials" };
 }
 
+export function issueProjectionSessionTicket({ sessionId, secret, minutes = 60 }) {
+  if (!sessionId || !secret) throw new Error("sessionId and secret are required");
+  const payload = {
+    sid: String(sessionId),
+    exp: Date.now() + Math.max(Number(minutes) || 60, 1) * 60000
+  };
+  const encoded = Buffer.from(JSON.stringify(payload)).toString("base64url");
+  const signature = createHmac("sha256", secret).update(encoded).digest("base64url");
+  return encoded + "." + signature;
+}
+
+export function verifyProjectionSessionTicket(request, secret, sessionId) {
+  if (!secret) return { ok:false, reason:"auth_not_configured" };
+  const ticket = String(request.headers.get("x-easyfile-sync-ticket") || "").trim();
+  if (!ticket) return { ok:false, reason:"missing_credentials" };
+  const [encoded, signature, extra] = ticket.split(".");
+  if (!encoded || !signature || extra !== undefined) return { ok:false, reason:"invalid_credentials" };
+  const expected = createHmac("sha256", secret).update(encoded).digest("base64url");
+  const a = Buffer.from(expected);
+  const b = Buffer.from(signature);
+  if (a.length !== b.length || !timingSafeEqual(a, b)) return { ok:false, reason:"invalid_credentials" };
+  let payload;
+  try { payload = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")); }
+  catch { return { ok:false, reason:"invalid_credentials" }; }
+  if (!payload || payload.sid !== String(sessionId || "")) return { ok:false, reason:"invalid_credentials" };
+  if (!Number.isFinite(Number(payload.exp)) || Number(payload.exp) <= Date.now()) return { ok:false, reason:"expired_credentials" };
+  return { ok:true, payload };
+}
+
 export function corsHeaders(origin, allowedOrigins = []) {
   if (!origin) return {};
   const allowed = allowedOrigins.includes("*") || allowedOrigins.includes(origin);
@@ -27,7 +56,7 @@ export function corsHeaders(origin, allowedOrigins = []) {
   return {
     "access-control-allow-origin": allowedOrigins.includes("*") ? "*" : origin,
     "access-control-allow-methods": "GET,POST,OPTIONS",
-    "access-control-allow-headers": "content-type,authorization,x-easy-connect-key",
+    "access-control-allow-headers": "content-type,authorization,x-easy-connect-key,x-easyfile-session-id,x-easyfile-sync-ticket",
     "vary": "Origin"
   };
 }
