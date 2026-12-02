@@ -143,6 +143,10 @@
 
   function importSalesOrder(item) {
     const data = item.data || {};
+    const sourceCurrency = String(data.currency || "ZAR").trim().toUpperCase();
+    if (!["ZAR","USD","EUR","GBP"].includes(sourceCurrency)) {
+      throw new Error("Easy Sales Order does not support Shopify currency " + sourceCurrency + ". Map or convert the currency before importing.");
+    }
     const history = readJson("easy.salesorder.history.v3", []);
     const existing = history.find(record => record.easyConnectProjectionId === item.id);
     if (existing) return { id:String(existing.fields?.orderNumber || item.id), module:"easy-sales-order" };
@@ -189,7 +193,7 @@
       orderDate:today,
       deliveryDate:today,
       orderStatus:"Draft",
-      currency:String(data.currency || "ZAR"),
+      currency:sourceCurrency,
       paymentTerms:"",
       priceList:"",
       notes:[
