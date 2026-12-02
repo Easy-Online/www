@@ -18,7 +18,13 @@
   function sessionId() {
     let value = sessionStorage.getItem(SESSION_KEY);
     if (!value) {
-      value = crypto.randomUUID ? crypto.randomUUID() : "session-" + Date.now() + "-" + Math.random().toString(16).slice(2);
+      if (!globalThis.crypto?.getRandomValues) throw new Error("Secure browser randomness is required for EasyFile sync.");
+      if (globalThis.crypto.randomUUID) value = globalThis.crypto.randomUUID();
+      else {
+        const bytes = new Uint8Array(16);
+        globalThis.crypto.getRandomValues(bytes);
+        value = "session-" + Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+      }
       sessionStorage.setItem(SESSION_KEY, value);
     }
     return value;
