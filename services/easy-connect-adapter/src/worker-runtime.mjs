@@ -48,6 +48,9 @@ export function createRepository(container) {
       const document = {
         ...projection,
         createdAt: existing?.createdAt || projection.createdAt,
+        status: existing?.status === "claimed" || existing?.status === "completed" ? existing.status : projection.status,
+        ...(existing?.claim ? { claim:existing.claim } : {}),
+        ...(existing?.completed ? { completed:existing.completed } : {}),
         updatedAt: new Date().toISOString()
       };
       await container.items.upsert(document);
