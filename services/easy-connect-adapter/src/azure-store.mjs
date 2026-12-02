@@ -143,18 +143,33 @@ export class AzureEventStore {
 
   async listProjections({ sessionId = "", limit = 100 } = {}) {
     const safeLimit = Math.min(Math.max(Number(limit) || 100, 1), 200);
+    const nowIso = new Date().toISOString();
     const query = {
-      query: `SELECT TOP ${safeLimit * 2} * FROM c WHERE c.documentType = @type AND c.status != @completed ORDER BY c.updatedAt DESC`,
+      query: `SELECT TOP ${safeLimit} * FROM c
+        WHERE c.documentType = @type
+          AND (
+            c.status = @ready
+            OR (
+              c.status = @claimed
+              AND (
+                c.claim.sessionId = @sessionId
+                OR NOT IS_DEFINED(c.claim.expiresAt)
+                OR IS_NULL(c.claim.expiresAt)
+                OR c.claim.expiresAt <= @nowIso
+              )
+            )
+          )
+        ORDER BY c.updatedAt DESC`,
       parameters: [
         { name: "@type", value: "easyfile-projection" },
-        { name: "@completed", value: "completed" }
+        { name: "@ready", value: "ready" },
+        { name: "@claimed", value: "claimed" },
+        { name: "@sessionId", value: String(sessionId || "") },
+        { name: "@nowIso", value: nowIso }
       ]
     };
     const { resources = [] } = await this.container.items.query(query).fetchAll();
-    const now = Date.now();
-    return resources
-      .filter(projection => isProjectionVisible(projection, sessionId, now))
-      .slice(0, safeLimit);
+    return resources.filter(projection => isProjectionVisible(projection, sessionId, Date.parse(nowIso)));
   }
 
   async claimProjection({ id, partitionKey, sessionId, leaseMinutes = 15 }) {
@@ -207,11 +222,21 @@ export class AzureEventStore {
     if (!id || !partitionKey || !sessionId || !easyFileId || !module) {
       throw badRequest("id, partitionKey, sessionId, easyFileId and module are required");
     }
-    const projection = await this.readItem(id, partitionKey);
-    if (!projection || projection.documentType !== "easyfile-projection") throw notFound("Projection not found");
-    assertClaimOwner(projection, sessionId);
 
+    let projection = await this.readItem(id, partitionKey);
+    if (!projection || projection.documentType !== "easyfile-projection") throw notFound("Projection not found");
+
+    if (projection.status === "completed") {
+      assertMatchingCompletion(projection, sessionId, easyFileId, module);
+      await this.persistEasyFileLinkMapping(projection, easyFileId, module, projection.completed.completedAt);
+      return projection;
+    }
+
+    assertClaimOwner(projection, sessionId);
     const completedAt = new Date().toISOString();
+
+    await this.persistEasyFileLinkMapping(projection, easyFileId, module, completedAt);
+
     const completed = {
       ...projection,
       status: "completed",
@@ -225,26 +250,56 @@ export class AzureEventStore {
       updatedAt: completedAt
     };
 
-    const { resource } = await this.container.item(id, partitionKey).replace(completed, {
-      accessCondition: { type: "IfMatch", condition: projection._etag }
-    });
+    try {
+      const { resource } = await this.container.item(id, partitionKey).replace(completed, {
+        accessCondition: { type: "IfMatch", condition: projection._etag }
+      });
+      return resource || completed;
+    } catch (error) {
+      if (!isPreconditionFailed(error)) throw error;
+      projection = await this.readItem(id, partitionKey);
+      if (projection?.status === "completed") {
+        assertMatchingCompletion(projection, sessionId, easyFileId, module);
+        await this.persistEasyFileLinkMapping(projection, easyFileId, module, projection.completed.completedAt);
+        return projection;
+      }
+      throw conflict("Projection changed while completion was being acknowledged");
+    }
+  }
 
-    if (projection.sourceLinkId) {
+  async persistEasyFileLinkMapping(projection, easyFileId, module, completedAt) {
+    if (!projection.sourceLinkId) return null;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
       const link = await this.readItem(projection.sourceLinkId, projection.partitionKey);
-      if (link?.documentType === "entity-link") {
-        link.targets ||= {};
-        link.approvals ||= {};
-        link.targets.easyFile = { id: String(easyFileId), module: String(module) };
-        link.approvals.easyFile = {
-          status: "claimed",
-          approvedBy: "easyfile-session",
-          approvedAt: completedAt
-        };
-        link.updatedAt = completedAt;
-        await this.container.items.upsert(link);
+      if (!link || link.documentType !== "entity-link") throw notFound("Projection entity link not found");
+
+      const updated = {
+        ...link,
+        targets: {
+          ...(link.targets || {}),
+          easyFile: { id: String(easyFileId), module: String(module) }
+        },
+        approvals: {
+          ...(link.approvals || {}),
+          easyFile: {
+            status: "claimed",
+            approvedBy: "easyfile-session",
+            approvedAt: completedAt
+          }
+        },
+        updatedAt: completedAt
+      };
+
+      try {
+        const { resource } = await this.container.item(link.id, link.partitionKey).replace(updated, {
+          accessCondition: { type: "IfMatch", condition: link._etag }
+        });
+        return resource || updated;
+      } catch (error) {
+        if (!isPreconditionFailed(error) || attempt === 2) throw error;
       }
     }
-    return resource || completed;
+    throw conflict("Entity link changed while completion was being acknowledged");
   }
 
   async controlPlaneSnapshot() {
@@ -528,4 +583,14 @@ function assertClaimOwner(projection, sessionId) {
 
 function isPreconditionFailed(error) {
   return error?.code === 412 || error?.statusCode === 412;
+}
+
+function assertMatchingCompletion(projection, sessionId, easyFileId, module) {
+  const completed = projection?.completed;
+  if (!completed ||
+      completed.sessionId !== String(sessionId) ||
+      completed.easyFileId !== String(easyFileId) ||
+      completed.module !== String(module)) {
+    throw conflict("Projection was already completed with different acknowledgement details");
+  }
 }
