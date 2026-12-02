@@ -125,29 +125,33 @@ export class EventStore {
       current.entityLinks ||= [];
       const projection = current.projections.find(item => item.id === id);
       if (!projection) throw notFound("Projection not found");
-      assertClaimOwner(projection, sessionId);
-      projection.status = "completed";
-      projection.claim = null;
-      projection.completed = {
-        sessionId,
-        module: String(module),
-        easyFileId: String(easyFileId),
-        completedAt: new Date().toISOString()
-      };
-      projection.updatedAt = projection.completed.completedAt;
+
+      if (projection.status === "completed") {
+        assertMatchingCompletion(projection, sessionId, easyFileId, module);
+      } else {
+        assertClaimOwner(projection, sessionId);
+        projection.status = "completed";
+        projection.claim = null;
+        projection.completed = {
+          sessionId,
+          module: String(module),
+          easyFileId: String(easyFileId),
+          completedAt: new Date().toISOString()
+        };
+        projection.updatedAt = projection.completed.completedAt;
+      }
 
       const link = current.entityLinks.find(item => item.id === projection.sourceLinkId);
-      if (link) {
-        link.targets ||= {};
-        link.approvals ||= {};
-        link.targets.easyFile = { id: String(easyFileId), module: String(module) };
-        link.approvals.easyFile = {
-          status: "claimed",
-          approvedBy: "easyfile-session",
-          approvedAt: projection.completed.completedAt
-        };
-        link.updatedAt = projection.completed.completedAt;
-      }
+      if (!link) throw notFound("Projection entity link not found");
+      link.targets ||= {};
+      link.approvals ||= {};
+      link.targets.easyFile = { id: String(easyFileId), module: String(module) };
+      link.approvals.easyFile = {
+        status: "claimed",
+        approvedBy: "easyfile-session",
+        approvedAt: projection.completed.completedAt
+      };
+      link.updatedAt = projection.completed.completedAt;
       completed = structuredClone(projection);
       return current;
     });
@@ -295,5 +299,15 @@ function assertClaimOwner(projection, sessionId) {
   const expiresAt = Date.parse(projection.claim?.expiresAt || "");
   if (Number.isFinite(expiresAt) && expiresAt <= Date.now()) {
     throw conflict("Projection claim has expired");
+  }
+}
+
+function assertMatchingCompletion(projection, sessionId, easyFileId, module) {
+  const completed = projection?.completed;
+  if (!completed ||
+      completed.sessionId !== String(sessionId) ||
+      completed.easyFileId !== String(easyFileId) ||
+      completed.module !== String(module)) {
+    throw conflict("Projection was already completed with different acknowledgement details");
   }
 }
