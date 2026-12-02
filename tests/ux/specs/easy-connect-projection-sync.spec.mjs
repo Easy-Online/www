@@ -154,3 +154,70 @@ test('failed completion reloads module state without erasing imported CRM record
   const pending=await page.evaluate(()=>JSON.parse(sessionStorage.getItem('easy.connect.pendingProjection')||'null'));
   expect(pending?.projection?.id).toBe(projection.id);
 });
+
+
+test('Sales Order preserves Easy Connect identity through ordinary history saves',async({page})=>{
+  const projection=baseProjection({
+    projectionType:'sales-order',
+    source:{provider:'shopify',tenant:'example.myshopify.com',entityType:'order',id:'gid://shopify/Order/2002'},
+    data:{
+      externalOrderId:'gid://shopify/Order/2002',
+      orderNumber:'#2002',
+      customerEmail:'buyer@example.test',
+      currency:'ZAR',
+      subtotal:'100.00',
+      tax:'15.00',
+      shipping:'0.00',
+      total:'115.00',
+      financialStatus:'paid',
+      fulfilmentStatus:'unfulfilled',
+      items:[{sku:'SKU-2',title:'Widget',quantity:1,price:'100.00',totalDiscount:'0'}]
+    }
+  });
+  await prepare(page,projection,{completeStatus:500});
+  await page.goto('/easy-sales-order.html?easyConnectProjection='+encodeURIComponent(projection.id));
+  await expect(page).toHaveURL(/\/easy-sales-order\.html$/);
+
+  await expect.poll(()=>page.evaluate(id=>{
+    const draft=JSON.parse(localStorage.getItem('easy.salesorder.draft.v3')||'null');
+    return draft?.easyConnectProjectionId===id;
+  },projection.id)).toBe(true);
+
+  await page.locator('#notes').fill('Edited after Easy Connect import');
+  await page.locator('#btnSaveHistory').evaluate(button=>button.click());
+
+  const saved=await page.evaluate(id=>{
+    const history=JSON.parse(localStorage.getItem('easy.salesorder.history.v3')||'[]');
+    return history.find(row=>row.fields?.orderNumber==='#2002');
+  },projection.id);
+  expect(saved.easyConnectProjectionId).toBe(projection.id);
+  expect(saved.easyConnectSource?.id).toBe('gid://shopify/Order/2002');
+});
+
+test('unsupported Shopify currency is rejected before creating a local Sales Order',async({page})=>{
+  const projection=baseProjection({
+    projectionType:'sales-order',
+    source:{provider:'shopify',tenant:'example.myshopify.com',entityType:'order',id:'gid://shopify/Order/3003'},
+    data:{
+      externalOrderId:'gid://shopify/Order/3003',
+      orderNumber:'#3003',
+      customerEmail:'buyer@example.test',
+      currency:'CAD',
+      subtotal:'100.00',
+      tax:'13.00',
+      shipping:'0.00',
+      total:'113.00',
+      financialStatus:'paid',
+      fulfilmentStatus:'unfulfilled',
+      items:[{sku:'SKU-CAD',title:'Canadian Widget',quantity:1,price:'100.00',totalDiscount:'0'}]
+    }
+  });
+  await prepare(page,projection);
+  await page.goto('/easy-sales-order.html?easyConnectProjection='+encodeURIComponent(projection.id));
+
+  await expect.poll(()=>page.evaluate(id=>{
+    const history=JSON.parse(localStorage.getItem('easy.salesorder.history.v3')||'[]');
+    const draft=JSON.parse(localStorage.getItem('easy.salesorder.draft.v3')||'null');
+    return history.some(row=>row.easyConnectProjectionId===id)||draft?.easyConnectProjectionId===id;
+  },projection.id)).toBe(false);
+});
