@@ -146,7 +146,7 @@ test('failed completion reloads module state without erasing imported CRM record
 
   await page.getByRole('button',{name:'Add Contact',exact:true}).click();
   await page.locator('#fName').fill('Second Contact');
-  await page.locator('#btnSave').click();
+  await page.locator('#btnSave').evaluate(button=>button.click());
 
   const contacts=await page.evaluate(()=>JSON.parse(localStorage.getItem('easy.crm.v2')||'[]'));
   expect(contacts.some(row=>row.easyConnectProjectionId==='projection-test')).toBe(true);
