@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createApp } from "../src/app.mjs";
 import { EventStore } from "../src/store.mjs";
 import { createRepository } from "../src/worker-runtime.mjs";
+import { AzureEventStore } from "../src/azure-store.mjs";
 
 function config() {
   return {
@@ -236,21 +237,69 @@ test("expired claim can be reclaimed safely", async () => {
 class FakeContainer {
   constructor() {
     this.docs = new Map();
+    this.etag = 0;
+    this.beforeReplace = null;
+    this.queryHandler = null;
     this.items = {
+      create:async doc => {
+        const key = this.key(doc.id, doc.partitionKey);
+        if (this.docs.has(key)) throw Object.assign(new Error("Conflict"), { statusCode:409 });
+        const stored = this.stamp(doc);
+        this.docs.set(key, stored);
+        return { resource:structuredClone(stored) };
+      },
       upsert:async doc => {
-        this.docs.set(doc.partitionKey + "|" + doc.id, structuredClone(doc));
-        return { resource:structuredClone(doc) };
-      }
+        const stored = this.stamp(doc);
+        this.docs.set(this.key(doc.id, doc.partitionKey), stored);
+        return { resource:structuredClone(stored) };
+      },
+      query:spec => ({
+        fetchAll:async () => ({
+          resources:this.queryHandler ? await this.queryHandler(spec) : []
+        })
+      })
     };
   }
+
   item(id, partitionKey) {
     return {
       read:async () => {
-        const doc = this.docs.get(partitionKey + "|" + id);
+        const doc = this.docs.get(this.key(id, partitionKey));
         if (!doc) throw Object.assign(new Error("Not found"), { statusCode:404 });
         return { resource:structuredClone(doc) };
+      },
+      replace:async (doc, options = {}) => {
+        const key = this.key(id, partitionKey);
+        if (this.beforeReplace) {
+          const hook = this.beforeReplace;
+          this.beforeReplace = null;
+          await hook({ id, partitionKey, key, container:this });
+        }
+        const current = this.docs.get(key);
+        if (!current) throw Object.assign(new Error("Not found"), { statusCode:404 });
+        const expected = options?.accessCondition?.condition;
+        if (expected && current._etag !== expected) {
+          throw Object.assign(new Error("Precondition failed"), { statusCode:412 });
+        }
+        const stored = this.stamp(doc);
+        this.docs.set(key, stored);
+        return { resource:structuredClone(stored) };
       }
     };
+  }
+
+  seed(doc) {
+    const stored = this.stamp(doc);
+    this.docs.set(this.key(stored.id, stored.partitionKey), stored);
+    return stored;
+  }
+
+  stamp(doc) {
+    return { ...structuredClone(doc), _etag:"etag-" + (++this.etag) };
+  }
+
+  key(id, partitionKey) {
+    return String(partitionKey) + "|" + String(id);
   }
 }
 
@@ -296,4 +345,94 @@ test("worker projection refresh preserves an existing claim or completion lifecy
   assert.equal(completed.status, "completed");
   assert.equal(completed.completed.easyFileId, "123");
   assert.equal(completed.data.email, "updated@example.test");
+});
+
+
+test("worker retries on ETag conflict and preserves a claim acquired during refresh", async () => {
+  const container = new FakeContainer();
+  const repo = createRepository(container);
+  const initial = container.seed(projection());
+
+  container.beforeReplace = async ({ key, container:target }) => {
+    const latest = target.docs.get(key);
+    target.docs.set(key, target.stamp({
+      ...latest,
+      status:"claimed",
+      claim:{
+        sessionId:"concurrent-session",
+        claimedAt:"2026-12-02T04:10:00.000Z",
+        expiresAt:"2026-12-02T04:25:00.000Z"
+      }
+    }));
+  };
+
+  const refreshed = {
+    ...projection(),
+    data:{ ...projection().data, email:"race@example.test" }
+  };
+  const result = await repo.upsertProjection(refreshed);
+
+  assert.equal(result.status, "claimed");
+  assert.equal(result.claim.sessionId, "concurrent-session");
+  assert.equal(result.data.email, "race@example.test");
+  assert.notEqual(result._etag, initial._etag);
+});
+
+test("Azure completion retry repairs an entity link for an already-completed projection", async () => {
+  const container = new FakeContainer();
+  const sender = { sendMessages:async () => {} };
+  const store = new AzureEventStore({ container, sender });
+
+  const completedAt = "2026-12-02T04:30:00.000Z";
+  container.seed({
+    ...projection(),
+    status:"completed",
+    claim:null,
+    completed:{
+      sessionId:"session-a",
+      module:"easy-crm",
+      easyFileId:"crm-42",
+      completedAt
+    },
+    updatedAt:completedAt
+  });
+  container.seed(link());
+
+  const result = await store.completeProjection({
+    id:"projection-1",
+    partitionKey:"link:example.myshopify.com",
+    sessionId:"session-a",
+    easyFileId:"crm-42",
+    module:"easy-crm"
+  });
+
+  assert.equal(result.status, "completed");
+  const mapped = container.docs.get(container.key("link-1", "link:example.myshopify.com"));
+  assert.equal(mapped.targets.easyFile.id, "crm-42");
+  assert.equal(mapped.targets.easyFile.module, "easy-crm");
+});
+
+test("Azure projection list filters ready/expired/same-session claims before TOP limit", async () => {
+  const container = new FakeContainer();
+  const sender = { sendMessages:async () => {} };
+  const store = new AzureEventStore({ container, sender });
+
+  container.queryHandler = async spec => {
+    const query = String(spec.query || "");
+    const params = Object.fromEntries((spec.parameters || []).map(item => [item.name, item.value]));
+    assert.match(query, /SELECT TOP 100/i);
+    assert.match(query, /c\.claim\.sessionId = @sessionId/);
+    assert.match(query, /c\.claim\.expiresAt <= @nowIso/);
+    assert.equal(params["@sessionId"], "session-a");
+    return [{
+      ...projection(),
+      id:"older-ready",
+      status:"ready",
+      updatedAt:"2026-12-01T00:00:00.000Z"
+    }];
+  };
+
+  const visible = await store.listProjections({ sessionId:"session-a", limit:100 });
+  assert.equal(visible.length, 1);
+  assert.equal(visible[0].id, "older-ready");
 });
