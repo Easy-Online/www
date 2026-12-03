@@ -431,6 +431,7 @@
 
     if (current === "easy-logistics.html") {
       ensureScript("assets/js/easyfile-fleet-ops.js", "easyfileFleetOps");
+      ensureScript("assets/js/easyfile-delivery-execution.js", "easyfileDeliveryExecution");
     }
 
     if (["easy-crm.html", "easy-sales-order.html", "easy-inventory.html"].includes(current)) {
