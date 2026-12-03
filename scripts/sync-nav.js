@@ -425,6 +425,11 @@
       ensureScript("assets/js/easyfile-capture-workflow.js", "easyfileCaptureWorkflow");
     }
 
+    if (["easy-logistics.html", "easy-logistics-track.html", "easy-logistics-driver.html"].includes(current)) {
+      ensureScript("assets/js/easyfile-logistics-api-config.js", "easyfileLogisticsApiConfig");
+      ensureScript("assets/js/easyfile-logistics-sync.js", "easyfileLogisticsSync");
+    }
+
     if (["easy-sales-order.html", "easy-logistics.html", "easy-invoice.html"].includes(current)) {
       ensureScript("assets/js/easyfile-fulfilment-bridge.js", "easyfileFulfilmentBridge");
     }
