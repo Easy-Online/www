@@ -51,6 +51,7 @@ jobs:
       AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
       AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       EASYFILE_REFERRAL_HEALTH_URL: ${{ vars.EASYFILE_REFERRAL_HEALTH_URL }}
+      EASYFILE_LOGISTICS_HEALTH_URL: ${{ vars.EASYFILE_LOGISTICS_HEALTH_URL }}
 
     steps:
       - name: Checkout repository
@@ -160,6 +161,26 @@ jobs:
               exit 1
             fi
             echo "Easy Save connector health attempt $attempt returned HTTP $status."
+            sleep 10
+          done
+
+      - name: Verify Easy Logistics API health
+        shell: bash
+        run: |
+          logistics_url="${EASYFILE_LOGISTICS_HEALTH_URL:-https://${AZURE_FUNCTIONAPP_NAME}.azurewebsites.net/api/easy-logistics/health}"
+          for attempt in {1..12}; do
+            status=$(curl --silent --show-error --output logistics-health.json --write-out "%{http_code}" \
+              --max-time 15 "$logistics_url" || true)
+            cat logistics-health.json 2>/dev/null || true
+            if [ "$status" = "200" ]; then
+              node -e 'const fs=require("fs"); const h=JSON.parse(fs.readFileSync("logistics-health.json","utf8")); if(h.status!=="ok" || !Array.isArray(h.issues) || h.issues.length!==0) process.exit(1)'
+              exit 0
+            fi
+            if [ "$attempt" = "12" ]; then
+              echo "Easy Logistics API did not become healthy after deployment (HTTP $status)."
+              exit 1
+            fi
+            echo "Easy Logistics health attempt $attempt returned HTTP $status."
             sleep 10
           done
 
