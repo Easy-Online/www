@@ -55,6 +55,8 @@
     { name: "Inventory", href: "easy-inventory.html", icon: "fa-boxes-stacked", group: "Operations", description: "Track stock and movements" },
     { name: "Bill of Lading", href: "easy-bill-of-lading.html", icon: "fa-ship", group: "Documents", description: "Prepare shipping and cargo documents", landing: true },
     { name: "Logistics", href: "easy-logistics.html", icon: "fa-truck-fast", group: "Operations", description: "Manage logistics bookings, distribution and proof of delivery", landing: true },
+    { name: "Logistics Tracking", href: "easy-logistics-track.html", icon: "fa-location-dot", group: "Operations", description: "Customer shipment tracking and logistics booking requests" },
+    { name: "Logistics Driver", href: "easy-logistics-driver.html", icon: "fa-mobile-screen-button", group: "Operations", description: "Mobile driver manifest and stop execution" },
     { name: "CRM", href: "easy-crm.html", icon: "fa-users", group: "Operations", description: "Manage customer relationships" },
     { name: "Connect", href: "easy-connect.html", icon: "fa-arrow-right-arrow-left", group: "Operations", description: "Connect Shopify commerce to EasyFile and Microsoft Dynamics 365 / Business Central", landing: true },
     { name: "Agent", href: "easy-agent.html", icon: "fa-user-tie", group: "Operations", description: "Onboard and manage sales agents, assignments, targets, compliance and commission readiness", landing: true },
