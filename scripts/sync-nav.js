@@ -433,6 +433,7 @@
       ensureScript("assets/js/easyfile-fleet-ops.js", "easyfileFleetOps");
       ensureScript("assets/js/easyfile-delivery-execution.js", "easyfileDeliveryExecution");
       ensureScript("assets/js/easyfile-logistics-control-tower.js", "easyfileLogisticsControlTower");
+      ensureScript("assets/js/easyfile-logistics-self-service.js", "easyfileLogisticsSelfService");
     }
 
     if (["easy-crm.html", "easy-sales-order.html", "easy-inventory.html"].includes(current)) {
