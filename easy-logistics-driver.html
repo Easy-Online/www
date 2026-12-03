@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en-ZA">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Easy Logistics Driver | EasyFile</title>
+<meta name="description" content="Mobile route and stop execution view for Easy Logistics drivers.">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+<link rel="stylesheet" href="assets/css/easyfile-brand-tokens.css"><link rel="stylesheet" href="assets/css/easyfile-site.css"><link rel="stylesheet" href="assets/css/easyfile-navigation.css">
+<style>body{background:#f4f7fb;color:#0f172a}.card{background:#fff;border:1px solid #dbe3ef;border-radius:16px;box-shadow:0 10px 30px rgba(15,23,42,.06)}.btn{display:inline-flex;align-items:center;justify-content:center;gap:.4rem;border-radius:10px;padding:.72rem .9rem;font-weight:800}.btn-primary{background:#2563eb;color:#fff}.btn-success{background:#16a34a;color:#fff}.btn-danger{background:#dc2626;color:#fff}.btn-outline{background:#fff;border:1px solid #dbe3ef}.field{width:100%;border:1px solid #dbe3ef;border-radius:10px;padding:.7rem .8rem}.muted{color:#64748b}</style>
+</head>
+<body>
+<main class="container mx-auto px-4 py-6 max-w-3xl">
+<div class="mb-5"><div class="text-xs font-black tracking-widest uppercase text-blue-600">Driver Mobile</div><h1 class="text-3xl font-black">My Route</h1><p class="muted text-sm mt-1">Select a manifest and execute stops from your phone.</p></div>
+<section class="card p-4 mb-4"><label class="text-xs font-black muted">MANIFEST</label><select id="manifestSelect" class="field mt-1"></select></section>
+<div id="route"></div>
+</main>
+<script>
+(function(){
+ const M="easy.logistics.manifests.v1",B="easy.logistics.bookings.v1",E="easy.logistics.execution.v1";
+ const $=id=>document.getElementById(id);const parse=(k,f)=>{try{const v=JSON.parse(localStorage.getItem(k)||"null");return v??f}catch{return f}};const save=(k,v)=>localStorage.setItem(k,JSON.stringify(v));const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#039;"}[c]));const uid=p=>p+"-"+Date.now()+"-"+Math.random().toString(36).slice(2,6);
+ function ensure(m,e){if(!e[m.id])e[m.id]={manifestId:m.id,manifestNumber:m.number,stops:(m.bookingIds||[]).map((id,i)=>({id:uid("stop"),bookingId:id,sequence:i+1,status:"Pending"}))};save(E,e);return e[m.id]}
+ function renderSelect(){const ms=parse(M,[]).filter(x=>x.status!=="Completed"),s=$("manifestSelect");s.innerHTML=ms.length?ms.map(x=>'<option value="'+x.id+'">'+esc(x.number)+' — '+esc(x.driverName||"Unassigned")+'</option>').join(""):'<option value="">No active manifests</option>';render()}
+ function render(){const id=$("manifestSelect").value,ms=parse(M,[]),bs=parse(B,[]),exs=parse(E,{}),m=ms.find(x=>x.id===id);if(!m){$("route").innerHTML='<div class="card p-5 muted">No active route selected.</div>';return}const ex=ensure(m,exs);
+ $("route").innerHTML='<section class="card p-4 mb-4"><div class="font-black">'+esc(m.number)+'</div><div class="text-sm muted">'+esc(m.driverName||"")+' • '+esc(m.vehicleReg||"")+'</div><div class="text-sm mt-2"><strong>'+esc(m.origin||"-")+'</strong> → <strong>'+esc(m.destination||"-")+'</strong></div></section>'+ex.stops.map(s=>{const b=bs.find(x=>String(x.id)===String(s.bookingId));return '<section class="card p-4 mb-3"><div class="flex justify-between gap-2"><div><div class="font-black">'+s.sequence+'. '+esc(b?.bookingNo||"")+'</div><div class="text-sm">'+esc(b?.customer||"")+'</div><div class="text-xs muted mt-1">'+esc(b?.deliveryAddress||"")+'</div></div><div class="text-xs font-black">'+esc(s.status||"Pending")+'</div></div><div class="grid grid-cols-3 gap-2 mt-4"><button class="btn btn-outline" data-a="'+s.id+'"><i class="fa-solid fa-location-dot"></i>Arrive</button><button class="btn btn-success" data-d="'+s.id+'"><i class="fa-solid fa-check"></i>Deliver</button><button class="btn btn-danger" data-f="'+s.id+'"><i class="fa-solid fa-xmark"></i>Fail</button></div></section>'}).join("");
+ document.querySelectorAll("[data-a]").forEach(x=>x.onclick=()=>action(x.dataset.a,"arrive"));document.querySelectorAll("[data-d]").forEach(x=>x.onclick=()=>action(x.dataset.d,"deliver"));document.querySelectorAll("[data-f]").forEach(x=>x.onclick=()=>action(x.dataset.f,"fail"))}
+ function action(sid,type){const mid=$("manifestSelect").value,ms=parse(M,[]),bs=parse(B,[]),exs=parse(E,{}),m=ms.find(x=>x.id===mid),ex=ensure(m,exs),s=ex.stops.find(x=>x.id===sid),b=bs.find(x=>String(x.id)===String(s.bookingId));if(!s)return;
+ if(type==="arrive"){s.status="At Stop";s.arrivedAt=new Date().toISOString();if(b&&b.status!=="Delivered")b.status="Out for Delivery"}
+ if(type==="deliver"){const who=prompt("Received by:","");if(who===null)return;const pod=prompt("POD reference:","");s.status="Delivered";s.completedAt=new Date().toISOString();s.receivedBy=who;s.podReference=pod||"";if(b){b.status="Delivered";b.receivedBy=who;b.podDate=new Date().toISOString().slice(0,16);b.podNote=pod||"";if(b.paymentStatus==="Unbilled")b.paymentStatus="Ready to Bill"}}
+ if(type==="fail"){const reason=prompt("Failure reason:","");if(!reason)return;const rd=prompt("Re-delivery date YYYY-MM-DD (optional):","");s.status="Failed";s.completedAt=new Date().toISOString();s.failureReason=reason;s.redeliveryDate=rd||"";if(b){b.status=rd?"Booked":"Out for Delivery";if(rd)b.deliveryDate=rd;b.podNote="Failed delivery: "+reason}}
+ save(E,exs);save(B,bs);render()}
+ $("manifestSelect").onchange=render;renderSelect();
+})();
+</script><script defer src="scripts/sync-nav.js"></script>
+</body></html>
