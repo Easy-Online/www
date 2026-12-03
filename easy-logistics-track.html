@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en-ZA">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Easy Logistics Tracking | EasyFile</title>
+<meta name="description" content="Track an Easy Logistics shipment or submit a logistics booking request.">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+<link rel="stylesheet" href="assets/css/easyfile-brand-tokens.css">
+<link rel="stylesheet" href="assets/css/easyfile-site.css">
+<link rel="stylesheet" href="assets/css/easyfile-navigation.css">
+<style>
+body{background:#f4f7fb;color:#0f172a}.card{background:#fff;border:1px solid #dbe3ef;border-radius:16px;box-shadow:0 10px 30px rgba(15,23,42,.06)}
+.field{width:100%;border:1px solid #dbe3ef;border-radius:10px;padding:.7rem .8rem}.btn{display:inline-flex;align-items:center;justify-content:center;gap:.45rem;border-radius:10px;padding:.7rem 1rem;font-weight:800}.btn-primary{background:#2563eb;color:#fff}.btn-outline{background:#fff;border:1px solid #dbe3ef}.pill{display:inline-flex;border-radius:999px;padding:.25rem .6rem;font-size:.72rem;font-weight:900}.muted{color:#64748b}
+</style>
+</head>
+<body>
+<main class="container mx-auto px-4 py-8 max-w-5xl">
+<section class="mb-6">
+<div class="text-xs font-black tracking-widest uppercase text-blue-600">Customer Self-Service</div>
+<h1 class="text-3xl md:text-4xl font-black mt-1">Easy Logistics Tracking</h1>
+<p class="muted mt-2">Track a shipment saved in this browser or submit a booking request for review.</p>
+</section>
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+<section class="card p-5">
+<h2 class="text-xl font-black mb-3">Track shipment</h2>
+<p class="text-sm muted mb-4">Enter the booking number or tracking/AWB reference.</p>
+<div class="flex gap-2"><input id="trackRef" class="field" placeholder="LOG-... or tracking number"><button id="btnTrack" class="btn btn-primary">Track</button></div>
+<div id="trackResult" class="mt-4"></div>
+<div class="mt-4 text-xs muted">This page currently reads the EasyFile logistics records stored on this device. Cross-device public tracking requires a shared backend.</div>
+</section>
+<section class="card p-5">
+<h2 class="text-xl font-black mb-3">Request a booking</h2>
+<div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+<input id="rqCustomer" class="field" placeholder="Customer / company">
+<input id="rqContact" class="field" placeholder="Contact name">
+<input id="rqPhone" class="field" placeholder="Phone">
+<input id="rqEmail" type="email" class="field" placeholder="Email">
+<textarea id="rqPickup" class="field md:col-span-2" rows="3" placeholder="Collection address"></textarea>
+<textarea id="rqDelivery" class="field md:col-span-2" rows="3" placeholder="Delivery address"></textarea>
+<input id="rqDate" type="date" class="field">
+<select id="rqService" class="field"><option>Courier</option><option>Last Mile</option><option>Road Freight</option><option>Air Freight</option><option>Dedicated Vehicle</option></select>
+<input id="rqGoods" class="field md:col-span-2" placeholder="Goods / shipment description">
+<textarea id="rqNotes" class="field md:col-span-2" rows="2" placeholder="Special instructions"></textarea>
+</div>
+<button id="btnRequest" class="btn btn-primary mt-4"><i class="fa-solid fa-paper-plane"></i> Submit Request</button>
+<div id="requestStatus" class="mt-3 text-sm"></div>
+</section>
+</div>
+</main>
+<script>
+(function(){
+ const BK="easy.logistics.bookings.v1",RQ="easy.logistics.requests.v1";
+ const $=id=>document.getElementById(id);
+ const parse=(k,f)=>{try{const v=JSON.parse(localStorage.getItem(k)||"null");return v??f}catch{return f}};
+ const save=(k,v)=>localStorage.setItem(k,JSON.stringify(v));
+ const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#039;"}[c]));
+ function track(){
+   const q=$("trackRef").value.trim().toLowerCase();const b=parse(BK,[]).find(x=>String(x.bookingNo||"").toLowerCase()===q||String(x.trackingNo||"").toLowerCase()===q);
+   if(!b){$("trackResult").innerHTML='<div class="text-sm text-red-700">No shipment found on this device.</div>';return}
+   $("trackResult").innerHTML='<div class="border rounded-xl p-4"><div class="flex justify-between gap-3"><div><div class="font-black">'+esc(b.bookingNo)+'</div><div class="text-sm muted">'+esc(b.customer||"")+'</div></div><span class="pill bg-blue-100 text-blue-800">'+esc(b.status||"Booked")+'</span></div><div class="mt-3 text-sm"><strong>Tracking:</strong> '+esc(b.trackingNo||"-")+'<br><strong>Service:</strong> '+esc(b.service||"-")+'<br><strong>ETA:</strong> '+esc(b.deliveryDate||"-")+'<br><strong>Destination:</strong> '+esc(b.deliveryAddress||"-")+(b.receivedBy?'<br><strong>Received by:</strong> '+esc(b.receivedBy):'')+'</div></div>'
+ }
+ function request(){
+   const customer=$("rqCustomer").value.trim(),pickup=$("rqPickup").value.trim(),delivery=$("rqDelivery").value.trim(),goods=$("rqGoods").value.trim();
+   if(!customer||!pickup||!delivery||!goods){$("requestStatus").textContent="Customer, collection, delivery and goods are required.";return}
+   const arr=parse(RQ,[]),rec={id:"REQ-"+Date.now(),createdAt:new Date().toISOString(),status:"New",customer,contact:$("rqContact").value.trim(),phone:$("rqPhone").value.trim(),email:$("rqEmail").value.trim(),pickupAddress:pickup,deliveryAddress:delivery,requestedDate:$("rqDate").value,service:$("rqService").value,goods,notes:$("rqNotes").value.trim()};
+   arr.unshift(rec);save(RQ,arr);$("requestStatus").innerHTML='<span class="text-green-700 font-bold">Request saved: '+esc(rec.id)+'</span>';["rqCustomer","rqContact","rqPhone","rqEmail","rqPickup","rqDelivery","rqGoods","rqNotes"].forEach(id=>$(id).value="");
+ }
+ $("btnTrack").onclick=track;$("trackRef").addEventListener("keydown",e=>{if(e.key==="Enter")track()});$("btnRequest").onclick=request;
+})();
+</script>
+<script defer src="scripts/sync-nav.js"></script>
+</body></html>
